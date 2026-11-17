@@ -278,8 +278,8 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
     :param userid: The user making the request
     :param q: "Content" query / tags, weight artists with "preferred content" tags that match these higher
     :param commishclass: Only return artists with at least one commission class containing this keyword
-    :param min_price: Do not return artists with a minimum price below this value
-    :param max_price: Do not return artists with a minimum price above this value
+    :param min_price: Do not return artists with all minimum(!) prices below this value
+    :param max_price: Do not return artists with all minimum prices above this value
     :param currency: The single-character currency code to convert the returned results in,
                      as defined in commishprice.settings
     :param offset: Results set offset for pagination. Must be a positive Number

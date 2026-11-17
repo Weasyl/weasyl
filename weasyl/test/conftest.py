@@ -140,13 +140,10 @@ def localhost_origin():
 
 @pytest.fixture(scope="session", autouse=True)
 def deterministic_marketplace_tests():
-    rates = """{"base":"USD","date":"2017-04-03","rates":{"AUD":1.3143,"BGN":1.8345,"BRL":3.1248,"CAD":1.3347,"CHF":1.002,"CNY":6.8871,"CZK":25.367,"DKK":6.9763,"GBP":0.79974,"HKD":7.7721,"HRK":6.9698,"HUF":289.54,"IDR":13322.0,"ILS":3.6291,"INR":64.985,"JPY":111.28,"KRW":1117.2,"MXN":18.74,"MYR":4.4275,"NOK":8.5797,"NZD":1.4282,"PHP":50.142,"PLN":3.9658,"RON":4.2674,"RUB":56.355,"SEK":8.9246,"SGD":1.3975,"THB":34.385,"TRY":3.6423,"ZAR":13.555,"EUR":0.938}}"""
-
-    def _fetch_rates():
-        return json.loads(rates)
+    rates = json.loads("""{"EUR":1,"USD":1.1014,"JPY":175.78,"CZK":24.428,"DKK":7.4752,"GBP":0.8345,"HUF":364.35,"PLN":4.403,"RON":5.3493,"SEK":11.095,"CHF":0.9244,"ISK":136.8,"NOK":10.574,"TRY":55.502,"AUD":1.6301,"BRL":6.2838,"CAD":1.5734,"CNY":7.3425,"HKD":8.6427,"IDR":20110,"ILS":3.5509,"INR":103.452,"KRW":1470.23,"MXN":20.4429,"MYR":4.5102,"NZD":1.9971,"PHP":70.439,"SGD":1.4195,"THB":37.326,"ZAR":18.661}""")
 
     with MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(commishinfo, '_fetch_rates', _fetch_rates)
+        monkeypatch.setattr(commishinfo, '_fetch_rates', rates.copy)
         yield
 
 

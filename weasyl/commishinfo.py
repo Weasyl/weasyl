@@ -328,12 +328,12 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
         for c in CURRENCY_CHARMAP:
             local_min = convert_currency(min_price, currency, c)
             if local_min:
-                stmt.append("AND NOT (cp.settings ~ '^%s' AND cp.amount_min < %f)\n" % (c, local_min))
+                stmt.append("AND NOT (cp.settings ~ '^%sa?$' AND cp.amount_min < %f)\n" % (c, local_min))
     if max_price:
         for c in CURRENCY_CHARMAP:
             local_max = convert_currency(max_price, currency, c)
             if local_max:
-                stmt.append("AND NOT (cp.settings ~ '^%s' AND cp.amount_min > %f)\n" % (c, local_max))
+                stmt.append("AND NOT (cp.settings ~ '^%sa?$' AND cp.amount_min > %f)\n" % (c, local_max))
     tags = q.lower().split()
     if userid:
         stmt.append(m.MACRO_IGNOREUSER % (userid, "p"))

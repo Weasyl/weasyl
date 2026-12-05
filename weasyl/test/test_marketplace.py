@@ -117,6 +117,40 @@ def test_commish_search_invalid():
     assert not results
 
 
+def test_cross_currency_comparison():
+    searcher = db_utils.create_user(username="searcher")
+
+    # JPY:USD ratio <1
+    jpy_seller = create_commish_searchable_user("jpy-seller", currency="y")
+
+    # EUR:USD ratio >1
+    eur_seller = create_commish_searchable_user("eur-seller", currency="e")
+
+    results = commishinfo.select_commissionable(
+        userid=searcher,
+        q="",
+        commishclass="",
+        min_price=0,
+        max_price=commishinfo.parse_currency("9.99"),
+        currency="",
+        offset=0,
+        limit=10,
+    )
+    assert [r['userid'] for r in results] == [jpy_seller]
+
+    results = commishinfo.select_commissionable(
+        userid=searcher,
+        q="",
+        commishclass="",
+        min_price=commishinfo.parse_currency("10.01"),
+        max_price=0,
+        currency="",
+        offset=0,
+        limit=10,
+    )
+    assert [r['userid'] for r in results] == [eur_seller]
+
+
 def create_commish_searchable_user(username, commish_status='o', commishclass='badge',
                                    minprice="10.00", maxprice="15.00", currency='', submittime=arrow.get(1)):
     user = db_utils.create_user(username=username)

@@ -684,7 +684,7 @@ def edit_email_password(*, userid, password, newemail, newpassword):
             )
 
         # Then add text to `changes_made` telling that we have completed the email change request, and how to proceed.
-        changes_made += "Your email change request is currently pending. An email has been sent to **" + newemail + "**. Follow the instructions within to finalize your email address change.\n"
+        changes_made += f"Your email change request is currently pending. An email has been sent to **{newemail}**. Follow the instructions within to finalize your email address change.\n"
 
     # If the password is being updated, update the hash, and clear other sessions.
     if newpassword:

@@ -16,7 +16,7 @@ interface TaskResult {
     /** Inputs that can change the output of this task (not always comprehensive, but good enough for watch mode). */
     readonly inputs: readonly Source[];
 
-    /** Key/value pairs to be written to manifest.json, mapping asset ids to hash-suffixed output file paths. */
+    /** Key/value pairs to be written to rev-manifest.json, mapping asset ids to hash-suffixed output file paths. */
     readonly entries: readonly (readonly [string, string])[];
 
     /** Any further build work that wasn’t required in order to compute {@link entries}. */

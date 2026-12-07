@@ -3,13 +3,13 @@ $:{RENDER("common/stage_title.html", ["Edit Submission"])}
 
 $code:
   def _RATING(x):
-    return ' selected="selected"' if query['rating'] == x else ''
+    return ' selected' if query['rating'] == x else ''
   def _FOLDER(x):
-    return ' selected="selected"' if query['folderid'] == x else ''
+    return ' selected' if query['folderid'] == x else ''
   def _SUBTYPE(x):
-    return ' selected="selected"' if query['subtype'] == x else ''
+    return ' selected' if query['subtype'] == x else ''
   def _CHECKED(x):
-    return ' checked="checked"' if query[x] else ''
+    return ' checked' if query[x] else ''
 
 <div id="edit-submission-content" class="content">
 

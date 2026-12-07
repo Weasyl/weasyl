@@ -10,7 +10,7 @@ $:{RENDER("common/stage_title.html", ["Compose", "Notes", "/notes"])}
     <input type="text" class="input" name="title" id="compose-title" required maxlength="100" />
 
     <label for="compose-content">Message</label>
-    <textarea name="content" class="markdown input last-input expanding" id="compose-content" rows="8" required="required"></textarea>
+    <textarea name="content" class="markdown input last-input expanding" id="compose-content" rows="8" required></textarea>
     <br>
 
     $if myself['is_mod']:

@@ -102,9 +102,7 @@ def signin_post_(request):
             #   webtests. However, check for it and log an error to Sentry if it happens.
             remaining_recovery_codes = two_factor_auth.get_number_of_recovery_codes(logid)
             if remaining_recovery_codes == 0:
-                raise RuntimeError("Two-factor Authentication: Count of recovery codes for userid " +
-                                   str(logid) + " was zero upon password authentication succeeding, " +
-                                   "which should be impossible.")
+                raise RuntimeError(f"Two-factor Authentication: Count of recovery codes for userid {logid} was zero upon password authentication succeeding, which should be impossible.")
 
             with define.sessionmaker_future.begin() as tx:
                 sess = request.weasyl_session = create_session(None)
@@ -282,7 +280,7 @@ def verify_emailchange_get_(request):
     email = login.verify_email_change(request.userid, token)
     return Response(define.errorpage(
         request.userid,
-        "**Success!** Your email address was successfully updated to **" + email + "**.",
+        f"**Success!** Your email address was successfully updated to **{email}**.",
     ))
 
 

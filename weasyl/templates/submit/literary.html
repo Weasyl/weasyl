@@ -37,21 +37,21 @@ $:{TITLE("Literary Artwork", "Submit", "/submit")}
 
       <label for="submissioncat">Subcategory</label>
       <select name="subtype" class="input" id="submissioncat">
-        <option value="" selected="selected">&nbsp;</option>
+        <option value="" selected>&nbsp;</option>
         $for i in subtypes:
           <option value="${i[0]}">${i[1]}</option>
       </select>
 
       <label for="submissionfolder">Folder</label>
       <select name="folderid" class="input" id="submissionfolder">
-        <option value="" selected="selected">&nbsp;</option>
+        <option value="" selected>&nbsp;</option>
         $for i in folders:
           <option value="${i['folderid']}">${i['title']}</option>
       </select>
 
       <label for="submissionrating">Rating</label>
       <select name="rating" class="input" id="submissionrating" required>
-        <option value="" selected="selected">&nbsp;</option>
+        <option value="" selected>&nbsp;</option>
         $for rating in ratings:
           <option value="${rating.code}">${rating.name_with_age}</option>
       </select>

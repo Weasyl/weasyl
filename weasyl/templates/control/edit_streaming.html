@@ -3,7 +3,7 @@ $:{RENDER("common/stage_title.html", ["Edit Streaming Settings", "Settings"])}
 
 $code:
   def _SELECTED(x):
-    return ' selected="selected"' if profile['streaming_status'] == x else ''
+    return ' selected' if profile['streaming_status'] == x else ''
 
 <div class="content">
   <form name="streaming" class="form skinny clear" action="" method="post">
@@ -22,7 +22,7 @@ $code:
       <option value="later"$:{_SELECTED('later')}>I will start streaming later</option>
       <option value="start">I am now streaming</option>
     $else:
-      <option value="still" selected="selected">I am still streaming right now</option>
+      <option value="still" selected>I am still streaming right now</option>
       <option value="later">I will start streaming again later</option>
       <option value="">I am no longer streaming</option>
     </select>

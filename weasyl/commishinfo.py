@@ -273,7 +273,7 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
 
     TODO:
         - relax the requirement for setting up commission classes
-        - redo the entire thing when (if) commissioninfo has (gets) a better schema
+        - redo the entire thing when (if) commissioninfo gets a better schema
 
     :param userid: The user making the request
     :param q: "Content" query / tags, weight artists with "preferred content" tags that match these higher
@@ -370,8 +370,7 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
             dinfo['searchquery'] = ""
         return dinfo
 
-    results = [prepare(i) for i in query]
-    return results
+    return [prepare(i) for i in query]
 
 
 def create_commission_class(userid, title):

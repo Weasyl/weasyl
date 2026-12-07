@@ -33,7 +33,7 @@ def search_(request):
     limit = 30
     offset = define.get_int(request.GET.get('o'))
     form = SearchForm.from_get(request.GET)
-    commishclass = form.pc if form.pc else form.c
+    commishclass = form.pc or form.c
     commishclass = commishclass.lower()
 
     results = commishinfo.select_commissionable(userid=request.userid,

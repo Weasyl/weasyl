@@ -273,7 +273,7 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
 
     TODO:
         - relax the requirement for setting up commission classes
-        - redo the entire thing when (if) commissioninfo has (gets) a better schema
+        - redo the entire thing when (if) commissioninfo gets a better schema
 
     :param userid: The user making the request
     :param q: "Content" query / tags, weight artists with "preferred content" tags that match these higher
@@ -292,33 +292,31 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
             GREATEST(MAX(cp.amount_max), MAX(cp.amount_min)) AS pricemax,
             MIN(cp.settings) AS pricesettings,
             MAX(d.content) AS description,
-            COUNT(preftag.tagid) AS tagcount,
             STRING_AGG(DISTINCT cc.title, ', ') AS class
         FROM commishclass cc
 
-        JOIN profile p ON cc.userid = p.userid
+        JOIN profile p USING (userid)
 
-        JOIN login ON p.userid = login.userid
+        JOIN login USING (userid)
+
+        LEFT JOIN commishdesc d USING (userid)
 
         JOIN commishprice cp ON cp.classid = cc.classid
             AND cp.userid = p.userid
             AND cp.settings NOT LIKE '%%a'
-
-        LEFT JOIN commishdesc d ON p.userid = d.userid
 
         LEFT JOIN artist_preferred_tags prefmap ON p.userid = prefmap.targetid
 
         LEFT JOIN searchtag preftag ON prefmap.tagid = preftag.tagid
             AND preftag.title = ANY(%(tags)s)
 
-        WHERE LOWER(cc.title) LIKE %(cclasslike)s
+        WHERE cc.title ILIKE ('%%' || %(cclass)s || '%%')
         AND p.settings ~ '^[os]'
         AND NOT EXISTS (SELECT FROM permaban WHERE permaban.userid = login.userid)
         AND NOT EXISTS (SELECT FROM suspension WHERE suspension.userid = login.userid)
         AND login.voucher IS NOT NULL
         AND NOT EXISTS (
-            SELECT 0
-            FROM searchtag tag
+            SELECT FROM searchtag tag
             JOIN artist_optout_tags map ON map.tagid = tag.tagid
             WHERE tag.title = ANY(%(tags)s)
             AND map.targetid = p.userid
@@ -328,12 +326,12 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
         for c in CURRENCY_CHARMAP:
             local_min = convert_currency(min_price, currency, c)
             if local_min:
-                stmt.append("AND NOT (cp.settings ~ '^%sa?$' AND cp.amount_min < %f)\n" % (c, local_min))
+                stmt.append("AND NOT (cp.settings = '%s' AND cp.amount_min < %f)\n" % (c, local_min))
     if max_price:
         for c in CURRENCY_CHARMAP:
             local_max = convert_currency(max_price, currency, c)
             if local_max:
-                stmt.append("AND NOT (cp.settings ~ '^%sa?$' AND cp.amount_min > %f)\n" % (c, local_max))
+                stmt.append("AND NOT (cp.settings = '%s' AND cp.amount_min > %f)\n" % (c, local_max))
     tags = q.lower().split()
     if userid:
         stmt.append(m.MACRO_IGNOREUSER % (userid, "p"))
@@ -348,7 +346,7 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
         # however, we want the other orderings to really have more importance overall,
         # so it's lumped into two categories of "close" (<=2) and "not close" (>2)
         stmt.append("""
-            LEAST(GREATEST(MIN(LEVENSHTEIN(LOWER(cc.title), %(cclass)s)), 2), 3),
+            every(levenshtein_less_equal(LOWER(cc.title), %(cclass)s, 2) > 2),
         """)
         # As well, use searched class as a tag for purposes of finding "tagged" examples of an artists work
         tags.append(commishclass)
@@ -356,11 +354,9 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
             COALESCE(COUNT(preftag.tagid), 0) DESC, p.latest_submission_time DESC
         LIMIT %(limit)s OFFSET %(offset)s
     """)
-    # to allow partial matches on commishclass
-    cclasslike = "%" + commishclass + "%"
     max_rating = d.get_rating(userid)
     query = d.engine.execute("".join(stmt), limit=limit, min=min_price,
-                             max=max_price, cclass=commishclass, cclasslike=cclasslike,
+                             max=max_price, cclass=commishclass,
                              tags=tags, rating=max_rating, offset=offset)
 
     def prepare(info):
@@ -374,8 +370,7 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
             dinfo['searchquery'] = ""
         return dinfo
 
-    results = [prepare(i) for i in query]
-    return results
+    return [prepare(i) for i in query]
 
 
 def create_commission_class(userid, title):

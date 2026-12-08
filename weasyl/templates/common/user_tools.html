@@ -1,15 +1,12 @@
 $def with (profile, userinfo, relationship)
   $code:
-    def _STATUS_WORD_(target):
-      if(target == "o"):   return "Open"
-      elif(target == "s"): return "Sometimes"
-      elif(target == "f"): return "Filled"
-      elif(target == "c"): return "Closed"
-
-    def _STATUS_CLASS_(target):
-      if(target == "o"):   return "color-on"
-      elif(target == "s"): return "color-mid"
-      else:                return ""
+    STATUS_DISPLAYS = {
+      "o": ("Open", "color-on"),
+      "s": ("Sometimes", "color-mid"),
+      "f": ("Filled", ""),
+      "c": ("Closed", ""),
+      "e": None,
+    }
 
   $ banner = profile['user_media'].get('banner', [None])[0]
   $if banner:
@@ -114,15 +111,16 @@ $def with (profile, userinfo, relationship)
     </div>
 
     <div id="user-availability" class="clear pad-left pad-right">
-      $if profile['settings'][0] != 'e':
+      $ commissions, trades, requests = [STATUS_DISPLAYS[profile['settings'][i]] for i in range(3)]
+      $if commissions is not None:
         <div>
-          <h6>Commissions: <strong class="${_STATUS_CLASS_(profile['settings'][0])}">${_STATUS_WORD_(profile['settings'][0])}</strong></h6>
+          <h6>Commissions: <strong class="${commissions[1]}">${commissions[0]}</strong></h6>
         </div>
       <div>
-        $if profile['settings'][1] != 'e':
-          <h6>Trades: <strong class="${_STATUS_CLASS_(profile['settings'][1])}">${_STATUS_WORD_(profile['settings'][1])}</strong></h6>
-        $if profile['settings'][2] != 'e':
-          <h6>Requests: <strong class="${_STATUS_CLASS_(profile['settings'][2])}">${_STATUS_WORD_(profile['settings'][2])}</strong></h6>
+        $if trades is not None:
+          <h6>Trades: <strong class="${trades[1]}">${trades[0]}</strong></h6>
+        $if requests is not None:
+          <h6>Requests: <strong class="${requests[1]}">${requests[0]}</strong></h6>
       </div>
 
     </div>

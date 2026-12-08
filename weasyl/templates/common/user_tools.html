@@ -93,17 +93,17 @@ $def with (profile, userinfo, relationship)
 
     <div id="user-id" class="pad-left pad-right">
       $ info = [profile['full_name'], userinfo['age'], userinfo['gender'], userinfo['country']]
-      $if([i for i in info if i]):
+      $if any(info):
         <h4>
-          $if(info[0]):
+          $if info[0]:
             <strong>${info[0]}</strong>
-          $if([i for i in info[:1] if i] and info[1]):
+          $if any(info[:1]) and info[1]:
             <span>/</span>
           ${info[1]}
-          $if([i for i in info[:2] if i] and info[2]):
+          $if any(info[:2]) and info[2]:
             <span>/</span>
           ${info[2]}
-          $if([i for i in info[:3] if i] and info[3]):
+          $if any(info[:3]) and info[3]:
             <span>/</span>
           ${info[3]}
         </h4>

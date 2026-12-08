@@ -5,12 +5,9 @@ $def with (profile, userinfo, relationship)
       elif(target == "s"): return "Sometimes"
       elif(target == "f"): return "Filled"
       elif(target == "c"): return "Closed"
-      elif(target == "n"): return "Online"
-      elif(target == "l"): return "Later"
-      elif(target == "i"): return "Offline"
 
     def _STATUS_CLASS_(target):
-      if(target in "on"):  return "color-on"
+      if(target == "o"):   return "color-on"
       elif(target == "s"): return "color-mid"
       else:                return ""
 

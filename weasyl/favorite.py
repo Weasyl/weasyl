@@ -176,11 +176,11 @@ def select_journal(userid, rating, limit, otherid, backid=None, nextid=None):
 
 def insert(userid, submitid=None, charid=None, journalid=None):
     if submitid:
-        content_table, id_field, target = "submission", "submitid", submitid
+        type_code, content_table, id_field, target = "s", "submission", "submitid", submitid
     elif charid:
-        content_table, id_field, target = "character", "charid", charid
+        type_code, content_table, id_field, target = "f", "character", "charid", charid
     else:
-        content_table, id_field, target = "journal", "journalid", journalid
+        type_code, content_table, id_field, target = "j", "journal", "journalid", journalid
 
     query = d.engine.execute(
         "SELECT userid, friends_only FROM %s WHERE %s = %i" % (content_table, id_field, target),
@@ -205,8 +205,8 @@ def insert(userid, submitid=None, charid=None, journalid=None):
             'VALUES (%(user)s, %(target)s, %(type)s, %(now)s) '
             'ON CONFLICT DO NOTHING',
             user=userid,
-            target=d.get_targetid(submitid, charid, journalid),
-            type='s' if submitid else 'f' if charid else 'j',
+            target=target,
+            type=type_code,
             now=d.get_time())
 
         if insert_result.rowcount == 0:

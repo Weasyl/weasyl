@@ -128,10 +128,6 @@ a.more > span, #header-messages a, .page-title a {
     color: #948822;
 }
 
-.color-off {
-    color: #943522;
-}
-
 .content .color-lighter {
     color: theme.$content-color-lighter;
 }
@@ -2521,10 +2517,6 @@ $small-caps-ratio: 1.2;
         right: 16px;
         right: 1rem;
         top: 100%;
-    }
-
-    #user-actions .stream-status a {
-        padding-left: 1em;
     }
 
     #user-id {

@@ -66,7 +66,6 @@ def tfa_status_get_(request):
 def tfa_init_get_(request):
     return Response(define.webpage(request.userid, "control/2fa/init.html", [
         define.get_username(request.userid),
-        None
     ], title="Enable 2FA: Step 1"))
 
 
@@ -74,32 +73,19 @@ def tfa_init_get_(request):
 @token_checked
 @twofactorauth_disabled_required
 def tfa_init_post_(request):
-    username = define.get_username(request.userid)
-    auth_result = login.authenticate_bcrypt(
-        username=username.sysname,
+    login.authenticate_account_change(
+        userid=request.userid,
         password=request.POST.getone('password'),
-        request=None,
     )
 
-    if auth_result == login.Success(request.userid):
-        # The user has authenticated, so continue with the initialization process.
-        tfa_secret, tfa_qrcode = tfa.init(request.userid)
-        _set_totp_code_on_session(request, tfa_secret)
-        return Response(define.webpage(request.userid, "control/2fa/init_qrcode.html", [
-            username,
-            tfa_secret,
-            tfa_qrcode,
-            None
-        ], title="Enable 2FA: Step 2"))
-    else:
-        # XXX: Other states are possible, but treating them as an authentication failure is acceptable for now.
-        assert isinstance(auth_result, login.InvalidCredentials)
-
-        # The user's password failed to authenticate
-        return Response(define.webpage(request.userid, "control/2fa/init.html", [
-            define.get_display_name(request.userid),
-            "password"
-        ], title="Enable 2FA: Step 1"))
+    tfa_secret, tfa_qrcode = tfa.init(request.userid)
+    _set_totp_code_on_session(request, tfa_secret)
+    return Response(define.webpage(request.userid, "control/2fa/init_qrcode.html", [
+        define.get_username(request.userid),
+        tfa_secret,
+        tfa_qrcode,
+        None
+    ], title="Enable 2FA: Step 2"))
 
 
 @login_required
@@ -227,7 +213,6 @@ def tfa_generate_recovery_codes_verify_password_get_(request):
     return Response(define.webpage(
         request.userid,
         "control/2fa/generate_recovery_codes_verify_password.html",
-        [None],
         title="Generate Recovery Codes: Verify Password"
     ))
 
@@ -236,48 +221,33 @@ def tfa_generate_recovery_codes_verify_password_get_(request):
 @login_required
 @twofactorauth_enabled_required
 def tfa_generate_recovery_codes_verify_password_post_(request):
-    username = define.get_username(request.userid)
-    auth_result = login.authenticate_bcrypt(
-        username=username.sysname,
+    login.authenticate_account_change(
+        userid=request.userid,
         password=request.POST.getone('password'),
-        request=None,
     )
-    if auth_result == login.SecondFactorRequired(request.userid):
-        # The user has authenticated, so continue with generating the new recovery codes.
 
-        # Edge case prevention: Stop the user from having two Weasyl sessions open and trying
-        #   to proceed through the generation process with two sets of recovery codes.
-        invalidate_other_sessions(request.userid)
-        # Edge case prevention: Do we have existing (and recent) codes on this session? Prevent
-        #   a user from confusing themselves if they visit the request page twice.
-        sess = request.weasyl_session
-        gen_rec_codes = True
-        if '2fa_recovery_codes_timestamp' in sess.additional_data:
-            # Are the codes on the current session < 30 minutes old?
-            tstamp = sess.additional_data['2fa_recovery_codes_timestamp']
-            if arrow.utcnow().int_timestamp - tstamp < 1800:
-                # We have recent codes on the session, use them instead of generating fresh codes.
-                recovery_codes = sess.additional_data['2fa_recovery_codes'].split(',')
-                gen_rec_codes = False
-        if gen_rec_codes:
-            # Either this is a fresh request to generate codes, or the timelimit was exceeded.
-            recovery_codes = tfa.generate_recovery_codes()
-            _set_recovery_codes_on_session(request, ','.join(recovery_codes))
-        return Response(define.webpage(request.userid, "control/2fa/generate_recovery_codes.html", [
-            recovery_codes,
-            None
-        ], title="Generate Recovery Codes: Save New Recovery Codes"))
-    else:
-        # XXX: Other states are possible, but treating them as an authentication failure is acceptable for now.
-        assert isinstance(auth_result, login.InvalidCredentials)
-
-        # The user's password failed to authenticate
-        return Response(define.webpage(
-            request.userid,
-            "control/2fa/generate_recovery_codes_verify_password.html",
-            ["password"],
-            title="Generate Recovery Codes: Verify Password"
-        ))
+    # Edge case prevention: Stop the user from having two Weasyl sessions open and trying
+    #   to proceed through the generation process with two sets of recovery codes.
+    invalidate_other_sessions(request.userid)
+    # Edge case prevention: Do we have existing (and recent) codes on this session? Prevent
+    #   a user from confusing themselves if they visit the request page twice.
+    sess = request.weasyl_session
+    gen_rec_codes = True
+    if '2fa_recovery_codes_timestamp' in sess.additional_data:
+        # Are the codes on the current session < 30 minutes old?
+        tstamp = sess.additional_data['2fa_recovery_codes_timestamp']
+        if arrow.utcnow().int_timestamp - tstamp < 1800:
+            # We have recent codes on the session, use them instead of generating fresh codes.
+            recovery_codes = sess.additional_data['2fa_recovery_codes'].split(',')
+            gen_rec_codes = False
+    if gen_rec_codes:
+        # Either this is a fresh request to generate codes, or the timelimit was exceeded.
+        recovery_codes = tfa.generate_recovery_codes()
+        _set_recovery_codes_on_session(request, ','.join(recovery_codes))
+    return Response(define.webpage(request.userid, "control/2fa/generate_recovery_codes.html", [
+        recovery_codes,
+        None
+    ], title="Generate Recovery Codes: Save New Recovery Codes"))
 
 
 @login_required

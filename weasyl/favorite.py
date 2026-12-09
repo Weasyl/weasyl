@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from weasyl import collection
 from weasyl import define as d
 from weasyl import frienduser
 from weasyl import ignoreuser
 from weasyl import macro as m
 from weasyl import media
 from weasyl import welcome
+from weasyl.collection import find_notify
 from weasyl.error import WeasylError
 from weasyl.users import Username
 
@@ -197,15 +197,6 @@ def insert(userid, submitid=None, charid=None, journalid=None):
     elif ignoreuser.check(query[0], userid):
         raise WeasylError("contentOwnerIgnoredYou")
 
-    # whether a given collection owner should be notified about this favorite
-    def can_notify(other):
-        if other == userid:
-            return False
-
-        other_jsonb = d.get_profile_settings(other)
-        allow_notify = other_jsonb.allow_collection_notifs
-        return allow_notify and not ignoreuser.check(other, userid)
-
     # lazy: favorite may already exist
     notified = None
 
@@ -232,11 +223,7 @@ def insert(userid, submitid=None, charid=None, journalid=None):
             )
 
         if notified is None:
-            # create a list of users to notify
-            notified = [
-                *filter(can_notify, collection.find_owners(submitid)),
-                query[0],  # always notify for own content
-            ]
+            notified = list(find_notify(userid=userid, ownerid=query[0], submitid=submitid))
 
         for other in notified:
             welcome.favorite_insert(db, userid, submitid=submitid, charid=charid, journalid=journalid, otherid=other)

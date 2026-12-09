@@ -199,6 +199,9 @@ def insert(userid, submitid=None, charid=None, journalid=None):
 
     # whether a given collection owner should be notified about this favorite
     def can_notify(other):
+        if other == userid:
+            return False
+
         other_jsonb = d.get_profile_settings(other)
         allow_notify = other_jsonb.allow_collection_notifs
         return allow_notify and not ignoreuser.check(other, userid)

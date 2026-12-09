@@ -98,3 +98,14 @@ def expect_tag(s: str) -> NormalizedTag:
         raise WeasylError("Unexpected")
 
     return NormalizedTag(s)
+
+
+class PatternValidatingParser:
+
+    __slots__ = ("_fullmatch",)
+
+    def __init__(self, pattern: re.Pattern):
+        self._fullmatch = pattern.fullmatch
+
+    def __call__(self, value: str) -> str | None:
+        return None if self._fullmatch(value) is None else value

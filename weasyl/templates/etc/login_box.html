@@ -36,6 +36,9 @@ $else: <dialog id="login-top" class="login-box content">
 
     <input type="hidden" name="referer" value="${referer}" />
 
+    $if initial.allow_unsafe_password is not None:
+      <input type="hidden" name="allow-unsafe-password" value="${initial.allow_unsafe_password}">
+
     <div class="login-actions">
       <button class="button">Sign In</button>
 

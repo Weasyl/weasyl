@@ -197,9 +197,18 @@ def insert(userid, submitid=None, charid=None, journalid=None):
     elif ignoreuser.check(query[0], userid):
         raise WeasylError("contentOwnerIgnoredYou")
 
-    notified = []
+    # whether a given collection owner should be notified about this favorite
+    def can_notify(other):
+        other_jsonb = d.get_profile_settings(other)
+        allow_notify = other_jsonb.allow_collection_notifs
+        return allow_notify and not ignoreuser.check(other, userid)
+
+    # lazy: favorite may already exist
+    notified = None
 
     def insert_transaction(db):
+        nonlocal notified
+
         insert_result = db.execute(
             'INSERT INTO favorite (userid, targetid, type, unixtime) '
             'VALUES (%(user)s, %(target)s, %(type)s, %(now)s) '
@@ -219,18 +228,12 @@ def insert(userid, submitid=None, charid=None, journalid=None):
                 target=submitid,
             )
 
-        if not notified:
+        if notified is None:
             # create a list of users to notify
-            notified_ = collection.find_owners(submitid)
-
-            # conditions under which "other" should be notified
-            def can_notify(other):
-                other_jsonb = d.get_profile_settings(other)
-                allow_notify = other_jsonb.allow_collection_notifs
-                return allow_notify and not ignoreuser.check(other, userid)
-            notified.extend(u for u in notified_ if can_notify(u))
-            # always notify for own content
-            notified.append(query[0])
+            notified = [
+                *filter(can_notify, collection.find_owners(submitid)),
+                query[0],  # always notify for own content
+            ]
 
         for other in notified:
             welcome.favorite_insert(db, userid, submitid=submitid, charid=charid, journalid=journalid, otherid=other)

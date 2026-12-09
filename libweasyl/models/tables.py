@@ -1050,3 +1050,12 @@ Index('ind_welcome_targetid', welcome.c.targetid)
 Index('ind_welcome_type', welcome.c.type)
 Index('ind_welcome_unixtime', welcome.c.unixtime)
 Index('ind_welcome_userid_type', welcome.c.userid, welcome.c.type)
+
+
+ecc_auth_permits = Table(
+    'ecc_auth_permits', metadata,
+    Column('userid', ForeignKey(login.c.userid, ondelete='CASCADE', name='ecc_auth_permits_userid_fkey'), primary_key=True),
+    Column('key_sha256', BYTEA(), unique=True, nullable=False),
+    Column('created_at', TIMESTAMP(timezone=True), nullable=False, server_default=func.now()),
+    Column('used', TIMESTAMP(timezone=True)),
+)

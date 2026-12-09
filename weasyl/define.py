@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import html
 import os
 import time
@@ -759,9 +760,16 @@ def page_header_info(userid):
 class LoginForm:
     username: str
     sfw: bool
+    allow_unsafe_password: str | None
+
+    __replace__ = dataclasses.replace
 
 
-DEFAULT_LOGIN_FORM = LoginForm(username="", sfw=False)
+DEFAULT_LOGIN_FORM = LoginForm(
+    username="",
+    sfw=False,
+    allow_unsafe_password=None,
+)
 
 
 def common_page_start(userid, options=(), **extended_options):

@@ -90,20 +90,15 @@ class Suspended(NamedTuple):
 
 
 def authenticate_bcrypt(
+    *,
     username: str,
     password: str,
-    request,
-    ip_address: str | None = None,
-    user_agent: str | None = None,
 ) -> Success | SecondFactorRequired | InvalidCredentials | Banned | Suspended:
     """
     Authenticate a user using a set of credentials.
 
     :param username: The username of the user attempting authentication.
     :param password: The user's claimed password to check against the stored hash.
-    :param request: The request on which to create a new session, or `None` to authenticate without creating a session.
-    :param ip_address: The address requesting authentication.
-    :param user_agent: The user agent string of the submitting client.
     """
     sysname = parse_sysname(username)
     del username
@@ -173,17 +168,7 @@ def authenticate_bcrypt(
             # account has been temporarily suspended)
             return Suspended(USERID)
 
-    # Attempt to create a new session if this is a request to log in, then log the signin
-    # if it succeeded.
-    if request is not None:
-        # If the user's record has ``login.twofa_secret`` set (not nulled), return that password authentication succeeded.
-        if TWOFA:
-            return SecondFactorRequired(USERID)
-        else:
-            signin(request, USERID, ip_address=ip_address, user_agent=user_agent)
-
-    # Either way, authentication succeeded, so return the userid and a status.
-    return Success(USERID)
+    return SecondFactorRequired(USERID) if TWOFA else Success(USERID)
 
 
 def passhash(password):

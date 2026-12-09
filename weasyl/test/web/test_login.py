@@ -44,6 +44,54 @@ def test_2fa_changes_token(app):
     assert d.engine.scalar("SELECT EXISTS (SELECT 0 FROM sessions WHERE additional_data->'2fa_pwd_auth_userid' = %(user)s::text)", user=user)
 
 
+@pytest.mark.usefixtures('db', 'cache')
+def test_leaked_password(app, subtests: pytest.Subtests) -> None:
+    user = db_utils.create_user(username='user1', password='password1')
+    form = {'username': 'user1', 'password': 'password1'}
+    headers = {"Exposed-Credential-Check": "4"}
+
+    with subtests.test("leaked"):
+        resp = app.post('/signin', form, headers=headers, status=200)
+        assert 'WZL' not in app.cookies
+        assert "This password has been reported as leaked." in resp.text
+
+    form["allow-unsafe-password"] = "az" * 12
+
+    with subtests.test("nonexistent bypass"):
+        resp = app.post('/signin', form, headers=headers, status=200)
+        assert 'WZL' not in app.cookies
+        assert "bypass link not valid" in resp.text
+
+    with subtests.test("bypass for wrong user"):
+        other_user = db_utils.create_user()
+        d.engine.execute(
+            "INSERT INTO ecc_auth_permits (userid, key_sha256)"
+            r" VALUES (%(user)s, '\x061c6d48fa6327e8f8259dd9bec3c1498bb9b3ec45e9e041238095bd14f822ad')",
+            user=other_user,
+        )
+
+        resp = app.post('/signin', form, headers=headers, status=200)
+        assert 'WZL' not in app.cookies
+        assert "bypass link not valid" in resp.text
+
+    with subtests.test("valid bypass"):
+        d.engine.execute(
+            "UPDATE ecc_auth_permits SET userid = %(user)s WHERE userid = %(other_user)s",
+            user=user,
+            other_user=other_user,
+        )
+
+        app.post('/signin', form, headers=headers, status=303)
+        assert app.cookies.get('WZL')
+
+    app.cookiejar.clear()
+
+    with subtests.test("used bypass"):
+        resp = app.post('/signin', form, headers=headers, status=200)
+        assert 'WZL' not in app.cookies
+        assert "bypass links are single-use" in resp.text
+
+
 @pytest.mark.parametrize('release', [True, False])
 @pytest.mark.usefixtures('db', 'cache')
 def test_username_change(app, release):

@@ -620,7 +620,7 @@ document.addEventListener('click', e => {
                         postedElement.dateTime = result.createdAt;
 
                         const localTimeElement = postedElement.querySelector('local-time');
-                        localTimeElement.dataset.timestamp = new Date(result.createdAt).getTime() / 1000;
+                        localTimeElement.dataset.timestamp = Date.parse(result.createdAt) / 1000;
                     }
                 } catch {
                     newForm.style.display = 'block';

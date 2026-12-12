@@ -3,9 +3,9 @@ $:{RENDER("common/stage_title.html", ["Edit Profile", "Settings"])}
 
 $code:
   def _SELECTED(x, y):
-    return ' selected="selected"' if profile['settings'][x] == y else ''
+    return ' selected' if profile['settings'][x] == y else ''
   def _CONF_SELECTED(x):
-    return ' selected="selected"' if x in profile['config'] else ''
+    return ' selected' if x in profile['config'] else ''
 
 <div id="edit-profile" class="content">
 

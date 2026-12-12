@@ -1,6 +1,10 @@
 from weasyl import macro as m
 
 
+def _image_processing_failed_message(what: str) -> str:
+    return f"There was an error processing the {what} you uploaded. Please report this bug to [{m.MACRO_SUPPORT_ADDRESS}](mailto:{m.MACRO_SUPPORT_ADDRESS}). It might work if you try again later.\n\nYou can also try saving the image as a different file format, or in a smaller size if it’s very large."
+
+
 userid = "This user doesn't seem to be in our database."
 submitid = "This submission doesn't seem to be in our database."
 charid = "This character doesn't seem to be in our database."
@@ -62,9 +66,7 @@ error_messages = {
         "The cover art file you uploaded exceeds the allowed filesize for this submission category."),
     "coverType": (
         "The cover art file you uploaded is not a valid filetype for this submission category."),
-    "crosspostInvalid": (
-        "The image you crossposted was from an unsupported source. "
-        "Please report this bug to the creator of the crossposting tool."),
+    "crosspostInvalid": "Weasyl no longer provides built-in crossposting. Please upload your post file directly.",
     "duplicateSubmission": "You have already made a submission with this submission file.",
     "emailBlacklisted": (
         "The domain of the email you entered has been associated with a high volume of spam. "
@@ -88,9 +90,7 @@ error_messages = {
         " If you’re not sure which link to use, we have [a guide on publishing documents from Google Docs](/help/google-drive-embed) that might help."
     ),
     "hiddenFavorites": "You cannot view this page because the owner does not allow anyone to see their favorites.",
-    "httpError": "An error occurred while making an HTTP request on your behalf.",
     "IgnoredYou": "This user has ignored you.",
-    "imageDecodeError": "The image you uploaded was unable to be decoded.",
     "InsufficientPermissions": permission,
     "insufficientActionPermissions": "You do not have permission to perform this action.",
     "journalRecordMissing": journalid,
@@ -150,7 +150,7 @@ error_messages = {
         "You have incorrectly entered your 2FA token or recovery code too many times. Please try logging in again."),
     "TwoFactorAuthenticationAuthenticationTimeout": "Your authentication session has timed out. Please try logging in again.",
     "TwoFactorAuthenticationRequireEnabled": "Two-Factor Authentication must be enabled to access this page.",
-    "TwoFactorAuthenticationRequireDisbled": "Two-Factor Authentication must not be enabled to access this page.",
+    "TwoFactorAuthenticationRequireDisabled": "Two-Factor Authentication must not be enabled to access this page.",
     "TwoFactorAuthenticationZeroRecoveryCodesRemaining": (
         "Your account had zero recovery codes remaining, and as such 2FA was disabled to prevent "
         "you from being permanently unable to log into your account. You may re-enable 2FA if you desire to do so."),
@@ -171,6 +171,11 @@ error_messages = {
     "YouIgnored": "You have this user ignored.",
     "youIgnoredPageOwner": "You have the owner of this page ignored.",
     "youIgnoredReplyRecipient": "You are ignoring the user you're replying to.",
+
+    "imageProcessingFailed": _image_processing_failed_message("image"),
+    "submissionImageProcessingFailed": _image_processing_failed_message("submission"),
+    "thumbnailImageProcessingFailed": _image_processing_failed_message("custom thumbnail"),
+    "coverImageProcessingFailed": _image_processing_failed_message("cover artwork"),
 }
 
 # If an error code defined in error_messages should return a special HTTP status code,

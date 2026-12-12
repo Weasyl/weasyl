@@ -2,11 +2,11 @@ $def with (config, jsonb_settings, current_rating, allowed_ratings)
 $:{RENDER("common/stage_title.html", ["Site Preferences", "Settings"])}
 $code:
   def _CHECKED(x):
-    return ' checked="checked"' if x in config else ''
+    return ' checked' if x in config else ''
   def _SELECTED(x):
-    return ' selected="selected"' if x in config else ''
+    return ' selected' if x in config else ''
   def _RATING(current, x):
-    return ' selected="selected"' if current == x else ''
+    return ' selected' if current == x else ''
 
 <div class="content">
   <form name="controleditpreferences" class="form skinny" action="/control/editpreferences" method="post">
@@ -24,7 +24,7 @@ $code:
     <p>
       <label for="siterating">Maximum Viewable Content Rating</label>
       <select name="rating" class="input" id="siterating"$:{'' if len(allowed_ratings) > 1 else ' disabled'}>
-        $for rating in allowed_ratings
+        $for rating in allowed_ratings:
           <option value="${rating.code}"$:{_RATING(current_rating, rating)}>${rating.name_with_age}</option>
       </select>
       $if len(allowed_ratings) > 1:

@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from weasyl import define as d
 from weasyl import ignoreuser
 from weasyl import macro as m
@@ -94,17 +96,48 @@ def select_list(userid, rating, limit, *, otherid, pending=False, backid=None, n
     return query[::-1] if backid else query
 
 
-def find_owners(submitid):
+def find_owners(submitid: int) -> Iterable[int]:
     """
     Retrieve a list of users who have collected the given submission.
     does NOT include the original submitter.
     :param submitid: any submission ID
     :return: a list of userids of all users who have collected this submission
     """
-    result = d.engine.execute(
+    return d.engine.execute(
         "SELECT userid FROM collection WHERE submitid = %(sub)s AND settings !~ '[pr]'",
-        sub=submitid)
-    return [r[0] for r in result]
+        sub=submitid,
+    ).scalars().all()
+
+
+def find_notify(
+    *,
+    userid: int,
+    ownerid: int,
+    submitid: int | None,
+) -> Iterable[int]:
+    """
+    Get all users to notify about a collector-notifying action on a post, like a favorite or comment.
+    The acting user is never included, and the owner is otherwise included.
+
+    Args:
+        userid: The user performing the action causing the notification.
+        ownerid: The owner of the post being acted on.
+        submitid: The submission being acted on, or 0/`None` as a convenience for a non-submission.
+    """
+    # whether a given non-owner should be notified
+    def can_notify(other: int):
+        if other == userid:
+            return False
+
+        other_jsonb = d.get_profile_settings(other)
+        allow_notify = other_jsonb.allow_collection_notifs
+        return allow_notify and not ignoreuser.check(other, userid)
+
+    if ownerid != userid:
+        yield ownerid
+
+    if submitid:
+        yield from filter(can_notify, find_owners(submitid))
 
 
 def owns(userid, submitid):

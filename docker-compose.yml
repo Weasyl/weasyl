@@ -19,11 +19,15 @@ networks:
   external-web-outgoing:
   external-nginx:
   external-prometheus:
+  web-badgr:
+    internal: true
   web-memcached:
     internal: true
   web-postgres:
     internal: true
   web-web-outgoing:
+    internal: true
+  test-badgr:
     internal: true
   test-postgres:
     internal: true
@@ -75,15 +79,16 @@ services:
         target: /tmp
     tmpfs:
       - '/weasyl/storage/prometheus:mode=700,uid=1000'
-      - '/weasyl/storage/temp:mode=700,uid=1000'
       - '/magick-tmp:mode=700,uid=1000'
     networks:
       - prometheus-web
+      - web-badgr
       - web-memcached
       - web-postgres
       - web-web-outgoing
     read_only: false
     depends_on:
+      - badgr
       - postgres
       - memcached
       - web-outgoing
@@ -139,14 +144,23 @@ services:
       - media.sketchfab.com
       - -a
       - bandcamp.com
-      # crossposting in `weasyl.submission` not included by default
     networks:
       - external-web-outgoing
       - web-web-outgoing
     read_only: true
 
+  badgr:
+    build:
+      context: .
+      target: badgr
+    init: false
+    networks:
+      - test-badgr
+      - web-badgr
+    read_only: true
+
   memcached:
-    image: docker.io/library/memcached:1.6-alpine3.22
+    image: docker.io/library/memcached:1.6-alpine3.24
     command: --memory-limit=64
     networks:
       - web-memcached
@@ -159,16 +173,41 @@ services:
       POSTGRES_USER: weasyl
       POSTGRES_DB: weasyl
     volumes:
-      - database:/var/lib/postgresql/data
+      - database:/var/lib/postgresql
       - type: tmpfs
         target: /run/postgresql
       - type: tmpfs
         target: /tmp
     networks:
       - web-postgres
-      # TODO: separate postgres service for tests
+    read_only: true
+
+  postgres-test:
+    build:
+      context: containers/postgres
+      target: test
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: weasyl
+      POSTGRES_DB: weasyl_test
+      POSTGRES_INITDB_ARGS: --no-sync
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql
+      - type: tmpfs
+        target: /run/postgresql
+      - type: tmpfs
+        target: /tmp
+    networks:
       - test-postgres
     read_only: true
+    command:
+      - -cbgwriter_lru_maxpages=0
+      - -cwal_level=minimal
+      - -cfsync=off
+      - -csynchronous_commit=off
+      - -cfull_page_writes=off
+      - -cmax_wal_senders=0
 
   mail-logger:
     build: containers/postfix-stone
@@ -190,17 +229,6 @@ services:
   prometheus:
     profiles: [ prometheus ]
     build: containers/prometheus
-    entrypoint: []
-    command:
-      - /bin/sh
-      - -c
-      # Prometheus doesn’t support scraping Unix sockets:
-      # https://github.com/prometheus/prometheus/issues/12024
-      - |
-        nc -lk -p 8080 ::1 -e nc local:/run/uds-nginx-web/web.sock &
-        exec /bin/prometheus \
-          --config.file=/etc/prometheus/prometheus.yml \
-          --storage.tsdb.path=/prometheus
     volumes:
       - prometheus:/prometheus
       - uds-nginx-web:/run/uds-nginx-web
@@ -213,7 +241,7 @@ services:
 
   configure:
     profiles: [ configure ]
-    image: docker.io/library/alpine:3.22
+    image: docker.io/library/alpine:3.24
     entrypoint:
       - sh
       - -c
@@ -229,6 +257,7 @@ services:
     build:
       context: .
       target: asset-builder
+    init: true
     command:
       - sh
       - -ec
@@ -252,6 +281,7 @@ services:
     build:
       context: .
       target: asset-builder
+    init: true
     command:
       - sh
       - -ec
@@ -340,7 +370,7 @@ services:
       args:
         version: '${WEASYL_VERSION:-}'
     environment:
-      WEASYL_TEST_SQLALCHEMY_URL: 'postgresql+psycopg2://weasyl@postgres/weasyl_test'
+      WEASYL_TEST_SQLALCHEMY_URL: 'postgresql+psycopg2://weasyl@postgres-test/weasyl_test'
     volumes:
       - config:/run/config:ro
       - test-cache:/weasyl/.pytest_cache
@@ -352,10 +382,12 @@ services:
       - type: tmpfs
         target: /magick-tmp
     networks:
+      - test-badgr
       - test-postgres
     read_only: true
     depends_on:
-      - postgres
+      - badgr
+      - postgres-test
     tty: true
 
   flake8:

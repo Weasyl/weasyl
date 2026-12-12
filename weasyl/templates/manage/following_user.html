@@ -2,7 +2,7 @@ $def with (profile, settings)
 $:{RENDER("common/stage_title.html", ["Followed User", "Settings"])}
 $code:
   def _CHECKED(x):
-    return ' checked="checked"' if x in settings else ''
+    return ' checked' if x in settings else ''
 
 <div class="content">
 

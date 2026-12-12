@@ -12,7 +12,7 @@ $:{RENDER("common/stage_title.html", ["Journal Entry", "Submit", "/submit"])}
 
       <label for="journalrating">Rating</label>
       <select name="rating" class="input" id="journalrating" required>
-        <option value="" selected="selected">&nbsp;</option>
+        <option value="" selected>&nbsp;</option>
         $for rating in ratings:
           <option value="${rating.code}">${rating.name_with_age}</option>
       </select>

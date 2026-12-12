@@ -23,7 +23,7 @@ from web.utils import storify
 from webob.multidict import MultiDict, NoVars
 
 from libweasyl import staff
-from libweasyl.cache import ThreadCacheProxy
+from libweasyl.cache import region
 from weasyl import define as d
 from weasyl import errorcode
 from weasyl import orm
@@ -152,7 +152,7 @@ def cache_clear_tween_factory(handler, registry):
         try:
             return handler(request)
         finally:
-            ThreadCacheProxy.zap_cache()
+            region.backend.zap_cache()
     return cache_clear_tween
 
 
@@ -367,7 +367,7 @@ def userid_request_property(request):
         return userid or 0
 
 
-def web_input_request_method(request, *required, **kwargs):
+def web_input_request_method(request, **kwargs):
     """
     Callable that processes the pyramid request.params multidict into a web.py storage object
     in the style of web.input().
@@ -378,7 +378,7 @@ def web_input_request_method(request, *required, **kwargs):
         values of that key should be collapsed into a list.
     @return: A dictionary-like object in the fashion of web.py's web.input()
     """
-    return storify(request.params.mixed(), *required, **kwargs)
+    return storify(request.params.mixed(), **kwargs)
 
 
 def _redact_match(match):
@@ -406,7 +406,7 @@ def _log_request(request, *, request_id=None):
             r'(WZL="?)([\w\-]+)',
             _redact_match,
             env["HTTP_COOKIE"],
-            re.ASCII,
+            flags=re.ASCII,
         )
 
     # don't log API keys or OAuth tokens
@@ -418,7 +418,7 @@ def _log_request(request, *, request_id=None):
             r'((?:Bearer )?)([\w\-]+)',
             _redact_match,
             env["HTTP_AUTHORIZATION"],
-            re.ASCII,
+            flags=re.ASCII,
         )
 
     print(repr(env))

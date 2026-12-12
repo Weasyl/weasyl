@@ -1,8 +1,11 @@
+from __future__ import annotations
+
+import hashlib
 import logging
 import os
 import re
-from io import BytesIO
-from urllib.parse import urlparse
+from dataclasses import dataclass
+from typing import Literal
 
 import arrow
 import requests
@@ -14,8 +17,6 @@ from libweasyl.cache import region
 from libweasyl.models.media import MediaItem
 from libweasyl.models.tables import google_doc_embeds
 from libweasyl import (
-    images,
-    images_new,
     staff,
     text,
 )
@@ -41,16 +42,19 @@ from weasyl import searchtag
 from weasyl import welcome
 from weasyl.error import WeasylError
 from weasyl.forms import NormalizedTag
+from weasyl.pagination import (
+    PageFilter,
+    page_from_compat,
+    paginate,
+)
 
 
 COUNT_LIMIT = 250
 
 _MEGABYTE = 1048576
 
+_VISUAL_LIMIT = 50 * _MEGABYTE
 _LIMITS = {
-    ".jpg": 50 * _MEGABYTE,
-    ".png": 50 * _MEGABYTE,
-    ".gif": 50 * _MEGABYTE,
     ".txt": 2 * _MEGABYTE,
     ".pdf": 10 * _MEGABYTE,
     ".htm": 10 * _MEGABYTE,
@@ -127,38 +131,104 @@ def _create_submission(expected_type: int):
     return wrapper
 
 
-_ALLOWED_CROSSPOST_HOSTS = frozenset([
-    # DeviantArt
-    "wixmp.com",
+@dataclass(eq=False, frozen=True, kw_only=True, slots=True)
+class _VisualMedia:
 
-    # Fur Affinity
-    "furaffinity.net",
-    "facdn.net",
-
-    # Imgur
-    "imgur.com",
-
-    # Inkbunny
-    "ib.metapix.net",
-
-    # SoFurry
-    "sofurryfiles.com",
-])
-
-_ALLOWED_CROSSPOST_HOST = re.compile(
-    r"(?:\A|\.)"
-    + "(?:" + "|".join(map(re.escape, _ALLOWED_CROSSPOST_HOSTS)) + ")"
-    + r"\Z"
-)
+    submission: MediaItem
+    cover: MediaItem
+    thumbnail_generated: MediaItem
 
 
-def _http_get_if_crosspostable(url):
-    parsed = urlparse(url)
+@dataclass(eq=False, frozen=True, kw_only=True, slots=True)
+class _OtherMedia:
 
-    if parsed.scheme not in ("http", "https") or _ALLOWED_CROSSPOST_HOST.search(parsed.netloc) is None:
-        raise WeasylError("crosspostInvalid")
+    cover: MediaItem | None
+    thumbnail_source: MediaItem | None  # always present when `cover` is present
 
-    return d.http_get(url, timeout=5)
+
+def _upload_visual(userid: int, submitfile: bytes) -> _VisualMedia:
+    if len(submitfile) > _VISUAL_LIMIT:
+        raise WeasylError("submitSizeExceedsLimit")
+
+    submitfile_sha256 = hashlib.sha256(submitfile).hexdigest()
+    submit_media_item = MediaItem.query.filter(MediaItem.sha256 == submitfile_sha256).one_or_none()
+    if submit_media_item is not None:
+        if submit_media_item.file_type not in ["jpg", "png", "gif", "webp"]:
+            raise WeasylError("submitType")
+
+        check_for_duplicate_media(userid, submit_media_item.mediaid)
+
+    try:
+        cover_result = image.create_cover(submitfile)
+    except image.UnsupportedFormat as e:
+        raise WeasylError("submitType") from e
+    except Exception as e:
+        raise WeasylError("submissionImageProcessingFailed", level="info") from e
+
+    if submit_media_item is None:
+        submit_media_item = MediaItem.fetch_or_create(
+            submitfile,
+            file_type=cover_result.original_file_type,
+            attributes={
+                "width": cover_result.original_width,
+                "height": cover_result.original_height,
+            },
+            sha256=submitfile_sha256,
+        )
+
+    cover_media_item = (
+        # if generated cover isn't much better, reuse the original file as the cover
+        submit_media_item if len(submitfile) < 3 * len(cover_result.output) // 2
+        else media.ensure_output_media(cover_result)
+    )
+
+    # assume processing the same file again will succeed
+    thumb_generated = image.create_thumbnail(submitfile)
+    thumb_generated_media_item = media.ensure_output_media(thumb_generated)
+
+    return _VisualMedia(
+        submission=submit_media_item,
+        cover=cover_media_item,
+        thumbnail_generated=thumb_generated_media_item,
+    )
+
+
+def _upload_other(*, coverfile, thumbfile) -> _OtherMedia:
+    if len(coverfile) > 10 * _MEGABYTE:
+        raise WeasylError("coverSizeExceedsLimit")
+    if len(thumbfile) > 10 * _MEGABYTE:
+        raise WeasylError("thumbSizeExceedsLimit")
+
+    if coverfile:
+        try:
+            cover_result = image.create_cover(coverfile)
+        except image.UnsupportedFormat as e:
+            raise WeasylError("coverType") from e
+        except Exception as e:
+            raise WeasylError("coverImageProcessingFailed", level="info") from e
+
+        cover_media_item = media.ensure_output_media(cover_result)
+    else:
+        cover_media_item = None
+
+    if thumbfile:
+        try:
+            thumb_source = image.create_cover(thumbfile)
+        except image.UnsupportedFormat as e:
+            raise WeasylError("thumbType") from e
+        except Exception as e:
+            raise WeasylError("thumbnailImageProcessingFailed", level="info") from e
+
+        thumb_media_item = media.ensure_output_media(thumb_source)
+    elif cover_media_item is not None:
+        thumb_media_item = cover_media_item
+    else:
+        thumb_media_item = None
+
+    return _OtherMedia(
+        cover=cover_media_item,
+        thumbnail_source=thumb_media_item,
+    )
 
 
 @_create_submission(expected_type=1)
@@ -168,67 +238,34 @@ def create_visual(
     submission,
     friends_only: bool,
     tags: set[NormalizedTag],
-    imageURL: str,
     thumbfile,
     submitfile,
     critique: bool,
     create_notifications: bool,
 ) -> int:
-    if imageURL:
-        resp = _http_get_if_crosspostable(imageURL)
-        submitfile = resp.content
-
-    # Determine filesizes
-    thumbsize = len(thumbfile)
-    submitsize = len(submitfile)
-
-    if not submitsize:
+    if not submitfile:
         raise WeasylError("submitSizeZero")
-    elif thumbsize > 10 * _MEGABYTE:
+    if len(thumbfile) > 10 * _MEGABYTE:
         raise WeasylError("thumbSizeExceedsLimit")
 
-    im = image.from_string(submitfile)
-    submitextension = images.image_extension(im)
-    if submitextension not in [".jpg", ".png", ".gif"]:
-        raise WeasylError("submitType")
-    if _limit(submitsize, submitextension):
-        raise WeasylError("submitSizeExceedsLimit")
-
-    submit_file_type = submitextension.lstrip('.')
-    submit_media_item = orm.MediaItem.fetch_or_create(
-        submitfile, file_type=submit_file_type, im=im)
-    check_for_duplicate_media(userid, submit_media_item.mediaid)
-    cover_media_item = submit_media_item.ensure_cover_image(im)
-
-    # Thumbnail stuff.
-    # Always create a 'generated' thumbnail from the source image.
-    with BytesIO(submitfile) as buf:
-        thumbnail_formats = images_new.get_thumbnail(buf)
-
-    thumb_generated, thumb_generated_file_type, thumb_generated_attributes = thumbnail_formats.compatible
-    thumb_generated_media_item = orm.MediaItem.fetch_or_create(
-        thumb_generated,
-        file_type=thumb_generated_file_type,
-        attributes=thumb_generated_attributes,
-    )
-
-    if thumbnail_formats.webp is None:
-        thumb_generated_media_item_webp = None
-    else:
-        thumb_generated, thumb_generated_file_type, thumb_generated_attributes = thumbnail_formats.webp
-        thumb_generated_media_item_webp = orm.MediaItem.fetch_or_create(
-            thumb_generated,
-            file_type=thumb_generated_file_type,
-            attributes=thumb_generated_attributes,
-        )
+    submitfile_media = _upload_visual(userid, submitfile)
 
     # If requested, also create a 'custom' thumbnail.
-    thumb_media_item = media.make_cover_media_item(thumbfile)
-    if thumb_media_item:
-        thumb_custom = images.make_thumbnail(image.from_string(thumbfile))
-        thumb_custom_media_item = orm.MediaItem.fetch_or_create(
-            thumb_custom.to_buffer(format=submit_file_type), file_type=submit_file_type,
-            im=thumb_custom)
+    if thumbfile:
+        try:
+            thumb_source = image.create_cover(thumbfile)
+        except image.UnsupportedFormat as e:
+            raise WeasylError("thumbType") from e
+        except Exception as e:
+            raise WeasylError("thumbnailImageProcessingFailed", level="info") from e
+
+        thumb_media_item = media.ensure_output_media(thumb_source)
+
+        # assume processing the same file again will succeed
+        thumb_custom = image.create_thumbnail(thumbfile)
+        thumb_custom_media_item = media.ensure_output_media(thumb_custom)
+    else:
+        thumb_media_item = None
 
     # TODO(kailys): maintain ORM object
     db = d.connect()
@@ -251,16 +288,11 @@ def create_visual(
     submitid = db.scalar(q)
 
     orm.SubmissionMediaLink.make_or_replace_link(
-        submitid, 'submission', submit_media_item)
+        submitid, 'submission', submitfile_media.submission)
     orm.SubmissionMediaLink.make_or_replace_link(
-        submitid, 'cover', cover_media_item)
-
+        submitid, 'cover', submitfile_media.cover)
     orm.SubmissionMediaLink.make_or_replace_link(
-        submitid, 'thumbnail-generated', thumb_generated_media_item)
-
-    if thumb_generated_media_item_webp is not None:
-        orm.SubmissionMediaLink.make_or_replace_link(
-            submitid, 'thumbnail-generated-webp', thumb_generated_media_item_webp)
+        submitid, 'thumbnail-generated', submitfile_media.thumbnail_generated)
 
     if thumb_media_item:
         orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-source', thumb_media_item)
@@ -317,16 +349,10 @@ def create_literary(
         embedlink = _normalize_google_docs_embed(embedlink)
 
     # Determine filesizes
-    coversize = len(coverfile)
-    thumbsize = len(thumbfile)
     submitsize = len(submitfile)
 
     if not submitsize and not embedlink:
         raise WeasylError("submitSizeZero")
-    elif coversize > 10 * _MEGABYTE:
-        raise WeasylError("coverSizeExceedsLimit")
-    elif thumbsize > 10 * _MEGABYTE:
-        raise WeasylError("thumbSizeExceedsLimit")
 
     if submitsize:
         submitextension = files.get_extension_for_category(submitfile, m.TEXT_SUBMISSION_CATEGORY)
@@ -340,10 +366,7 @@ def create_literary(
     else:
         submit_media_item = None
 
-    thumb_media_item = media.make_cover_media_item(thumbfile)
-    cover_media_item = media.make_cover_media_item(coverfile)
-    if cover_media_item and not thumb_media_item:
-        thumb_media_item = cover_media_item
+    other_media = _upload_other(coverfile=coverfile, thumbfile=thumbfile)
 
     # Create submission
     # TODO(kailys): use ORM object
@@ -381,10 +404,10 @@ def create_literary(
 
     if submit_media_item:
         orm.SubmissionMediaLink.make_or_replace_link(submitid, 'submission', submit_media_item)
-    if cover_media_item:
-        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'cover', cover_media_item)
-    if thumb_media_item:
-        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-source', thumb_media_item)
+    if other_media.cover is not None:
+        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'cover', other_media.cover)
+    if other_media.thumbnail_source is not None:
+        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-source', other_media.thumbnail_source)
 
     # Create notifications
     if create_notifications:
@@ -393,7 +416,7 @@ def create_literary(
     d.metric('increment', 'submissions')
     d.metric('increment', 'literarysubmissions')
 
-    return submitid, bool(thumb_media_item)
+    return submitid, other_media.thumbnail_source is not None
 
 
 @_create_submission(expected_type=3)
@@ -412,8 +435,6 @@ def create_multimedia(
     auto_thumb: bool,
 ) -> tuple[int, bool]:
     # Determine filesizes
-    coversize = len(coverfile)
-    thumbsize = len(thumbfile)
     submitsize = len(submitfile)
 
     if submitsize:
@@ -433,11 +454,6 @@ def create_multimedia(
         raise WeasylError("submitSizeZero")
     del embedlink
 
-    if coversize > 10 * _MEGABYTE:
-        raise WeasylError("coverSizeExceedsLimit")
-    elif thumbsize > 10 * _MEGABYTE:
-        raise WeasylError("thumbSizeExceedsLimit")
-
     if submitsize:
         submitextension = files.get_extension_for_category(submitfile, m.MULTIMEDIA_SUBMISSION_CATEGORY)
         if submitextension is None:
@@ -450,15 +466,12 @@ def create_multimedia(
     else:
         submit_media_item = None
 
-    thumb_media_item = media.make_cover_media_item(thumbfile)
-    cover_media_item = media.make_cover_media_item(coverfile)
-    if cover_media_item and not thumb_media_item:
-        thumb_media_item = cover_media_item
+    other_media = _upload_other(coverfile=coverfile, thumbfile=thumbfile)
+    thumbnail_result = None
 
-    tempthumb_media_item = None
-    im = None
-    if thumbsize or coversize:
-        im = image.from_string(thumbfile or coverfile)
+    if other_media.thumbnail_source is not None:
+        # assume processing the same file again will succeed
+        thumbnail_result = image.create_thumbnail(thumbfile or coverfile)
     elif auto_thumb and embedded is not None:
         # Fetch default thumbnail from source if available
         if embedded.thumbnail_url:
@@ -470,14 +483,12 @@ def create_multimedia(
             except RequestException as e:
                 logger.error("Fetching thumbnail at %s for embed %s failed: %s", embedded.thumbnail_url, embedded.embedlink.href, e)
             else:
-                im = image.from_string(resp.content)
-    if im:
-        tempthumb = images.make_thumbnail(im)
-        tempthumb_type = images.image_file_type(tempthumb)
-        tempthumb_media_item = orm.MediaItem.fetch_or_create(
-            tempthumb.to_buffer(format=tempthumb_type),
-            file_type=tempthumb_type,
-            im=tempthumb)
+                try:
+                    thumbnail_result = image.create_thumbnail(resp.content)
+                except Exception:
+                    logger.warning("Failed to create thumbnail from embed thumbnail", exc_info=True)
+    if thumbnail_result is not None:
+        tempthumb_media_item = media.ensure_output_media(thumbnail_result)
 
     # Inject embedlink
     if embedded:
@@ -514,11 +525,11 @@ def create_multimedia(
 
     if submit_media_item:
         orm.SubmissionMediaLink.make_or_replace_link(submitid, 'submission', submit_media_item)
-    if cover_media_item:
-        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'cover', cover_media_item)
-    if thumb_media_item:
-        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-source', thumb_media_item)
-    if tempthumb_media_item:
+    if other_media.cover is not None:
+        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'cover', other_media.cover)
+    if other_media.thumbnail_source is not None:
+        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-source', other_media.thumbnail_source)
+    if thumbnail_result is not None:
         orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-custom',
                                                      tempthumb_media_item)
 
@@ -529,7 +540,7 @@ def create_multimedia(
     d.metric('increment', 'submissions')
     d.metric('increment', 'multimediasubmissions')
 
-    return submitid, bool(thumb_media_item)
+    return submitid, other_media.thumbnail_source is not None
 
 
 def reupload(userid, submitid, submitfile):
@@ -557,54 +568,31 @@ def reupload(userid, submitid, submitfile):
         raise WeasylError("submitSizeZero")
 
     # Write temporary submission file
-    submitextension = files.get_extension_for_category(submitfile, subcat)
-    if submitextension is None:
-        raise WeasylError("submitType")
-    elif subcat == m.ART_SUBMISSION_CATEGORY and submitextension not in [".jpg", ".png", ".gif"]:
-        raise WeasylError("submitType")
-    elif subcat == m.MULTIMEDIA_SUBMISSION_CATEGORY and submitextension not in [".mp3", ".swf"]:
-        raise WeasylError("submitType")
-    elif _limit(submitsize, submitextension):
-        raise WeasylError("submitSizeExceedsLimit")
-
-    submit_file_type = submitextension.lstrip('.')
-    im = None
-    if submit_file_type in {'jpg', 'png', 'gif'}:
-        im = image.from_string(submitfile)
-    submit_media_item = orm.MediaItem.fetch_or_create(
-        submitfile, file_type=submit_file_type, im=im)
-    check_for_duplicate_media(userid, submit_media_item.mediaid)
-    orm.SubmissionMediaLink.make_or_replace_link(submitid, 'submission', submit_media_item)
-
     if subcat == m.ART_SUBMISSION_CATEGORY:
-        cover_media_item = submit_media_item.ensure_cover_image(im)
-        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'cover', cover_media_item)
+        submitfile_media = _upload_visual(userid, submitfile)
 
-        # Always create a 'generated' thumbnail from the source image.
-        with BytesIO(submitfile) as buf:
-            thumbnail_formats = images_new.get_thumbnail(buf)
+        orm.SubmissionMediaLink.make_or_replace_link(
+            submitid, 'submission', submitfile_media.submission)
+        orm.SubmissionMediaLink.make_or_replace_link(
+            submitid, 'cover', submitfile_media.cover)
+        orm.SubmissionMediaLink.make_or_replace_link(
+            submitid, 'thumbnail-generated', submitfile_media.thumbnail_generated)
+        orm.SubmissionMediaLink.clear_link(submitid, 'thumbnail-generated-webp')
+    else:
+        submitextension = files.get_extension_for_category(submitfile, subcat)
+        if submitextension is None:
+            raise WeasylError("submitType")
+        elif subcat == m.MULTIMEDIA_SUBMISSION_CATEGORY and submitextension not in [".mp3", ".swf"]:
+            raise WeasylError("submitType")
+        elif _limit(submitsize, submitextension):
+            raise WeasylError("submitSizeExceedsLimit")
+        submit_file_type = submitextension.lstrip('.')
 
-        thumb_generated, thumb_generated_file_type, thumb_generated_attributes = thumbnail_formats.compatible
-        thumb_generated_media_item = orm.MediaItem.fetch_or_create(
-            thumb_generated,
-            file_type=thumb_generated_file_type,
-            attributes=thumb_generated_attributes,
-        )
+        submit_media_item = orm.MediaItem.fetch_or_create(
+            submitfile, file_type=submit_file_type)
+        check_for_duplicate_media(userid, submit_media_item.mediaid)
 
-        if thumbnail_formats.webp is None:
-            thumb_generated_media_item_webp = None
-        else:
-            thumb_generated, thumb_generated_file_type, thumb_generated_attributes = thumbnail_formats.webp
-            thumb_generated_media_item_webp = orm.MediaItem.fetch_or_create(
-                thumb_generated,
-                file_type=thumb_generated_file_type,
-                attributes=thumb_generated_attributes,
-            )
-
-        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-generated', thumb_generated_media_item)
-
-        if thumbnail_formats.webp is not None:
-            orm.SubmissionMediaLink.make_or_replace_link(submitid, 'thumbnail-generated-webp', thumb_generated_media_item_webp)
+        orm.SubmissionMediaLink.make_or_replace_link(submitid, 'submission', submit_media_item)
 
 
 _GOOGLE_DOCS_EMBED_URL_QUERY = (
@@ -801,11 +789,11 @@ def _select_query(
     folderid,
     backid,
     nextid,
-    subcat,
+    subcat: Literal[1000, 2000, 3000] | None,
     profile_page_filter,
     index_page_filter,
     featured_filter,
-    critique_only
+    critique_only: bool,
 ):
     statement = [
         "FROM submission su "
@@ -828,6 +816,8 @@ def _select_query(
 
     if otherid:
         statement.append(" AND su.userid = %i" % (otherid,))
+    else:
+        statement.append(" AND su.browse_excluded IS NOT TRUE")
 
     if folderid:
         statement.append(" AND su.folderid = %i" % (folderid,))
@@ -889,45 +879,21 @@ def select_count(
     return d.engine.scalar(statement)
 
 
-def select_list(
+def select_page(
     userid,
-    rating,
     *,
-    limit,
+    rating,
+    limit: int,
     otherid=None,
     folderid=None,
-    backid=None,
-    nextid=None,
-    subcat=None,
+    page: PageFilter,
+    subcat: Literal[1000, 2000, 3000] | None = None,
     profile_page_filter=False,
     index_page_filter=False,
     featured_filter=False,
     critique_only=False,
 ):
-    """
-    Selects a list from the submissions table.
-
-    Args:
-        userid: The current user
-        rating: The maximum rating level to show
-        limit: The number of submissions to get
-        otherid: The user whose submissions to get
-        folderid: Select submissions from this folder
-        backid: Select the IDs that are less than this value
-        nextid: Select the IDs that are greater than this value
-        subcat: Select submissions whose subcategory is within this range
-            (this value + 1000)
-        profile_page_filter: Do not select from folders that should not appear
-            on the profile page.
-        index_page_filter: Do not select from folders that should not appear on
-            the front page.
-        featured_filter: Select from folders marked as featured submissions and randomize the order of results.
-        critique_only: Select only submissions for which critique is requested.
-
-    Returns:
-        An array with the following keys: "contype", "submitid", "title",
-        "rating", "unixtime", "userid", "username", "subtype", "sub_media"
-    """
+    backid, nextid = page.compat()
     statement = "".join((
         "SELECT su.submitid, su.title, su.rating, su.unixtime, su.userid, pr.username, su.subtype ",
         *_select_query(
@@ -943,13 +909,66 @@ def select_list(
             featured_filter=featured_filter,
             critique_only=critique_only,
         ),
-        " ORDER BY %s%s LIMIT %i" % ("RANDOM()" if featured_filter else "su.submitid", "" if backid else " DESC", limit),
+        " ORDER BY %s%s LIMIT %i" % ("RANDOM()" if featured_filter else "su.submitid", "" if page.is_back else " DESC", limit + 1),
     ))
 
     submissions = [{**row, "contype": 10} for row in d.engine.execute(statement)]
+    prev_page, next_page = paginate(submissions, limit=limit, page=page, key="submitid")
     media.populate_with_submission_media(submissions)
+    return submissions, prev_page, next_page
 
-    return submissions[::-1] if backid else submissions
+
+def select_list(
+    userid,
+    rating,
+    *,
+    limit: int,
+    otherid=None,
+    folderid=None,
+    backid: int | None = None,
+    nextid: int | None = None,
+    subcat: Literal[1000, 2000, 3000] | None = None,
+    profile_page_filter=False,
+    index_page_filter=False,
+    featured_filter=False,
+    critique_only=False,
+):
+    """
+    Selects a list from the submissions table.
+
+    Args:
+        userid: The current user
+        rating: The maximum rating level to show
+        limit: The number of submissions to get
+        otherid: The user whose submissions to get
+        folderid: Select submissions from this folder
+        subcat: Select submissions whose subcategory is within this range
+            (this value + 1000)
+        profile_page_filter: Do not select from folders that should not appear
+            on the profile page.
+        index_page_filter: Do not select from folders that should not appear on
+            the front page.
+        featured_filter: Select from folders marked as featured submissions and randomize the order of results.
+        critique_only: Select only submissions for which critique is requested.
+
+    Returns:
+        An array with the following keys: "contype", "submitid", "title",
+        "rating", "unixtime", "userid", "username", "subtype", "sub_media"
+    """
+    submissions, _prev_page, _next_page = select_page(
+        userid,
+        rating=rating,
+        limit=limit,
+        otherid=otherid,
+        folderid=folderid,
+        page=page_from_compat(backid=backid, nextid=nextid),
+        subcat=subcat,
+        profile_page_filter=profile_page_filter,
+        index_page_filter=index_page_filter,
+        featured_filter=featured_filter,
+        critique_only=critique_only,
+    )
+    return submissions
 
 
 def select_featured(userid, otherid, rating):
@@ -1150,7 +1169,14 @@ def reupload_cover(userid, submitid, coverfile):
     if is_removal:
         orm.SubmissionMediaLink.clear_link(submitid, 'cover')
     else:
-        cover_media_item = media.make_cover_media_item(coverfile)
+        try:
+            result = image.create_cover(coverfile)
+        except image.UnsupportedFormat as e:
+            raise WeasylError("FileType") from e
+        except Exception as e:
+            raise WeasylError("imageProcessingFailed", level="info") from e
+
+        cover_media_item = media.ensure_output_media(result)
         orm.SubmissionMediaLink.make_or_replace_link(submitid, 'cover', cover_media_item)
 
 
@@ -1185,6 +1211,7 @@ def select_recently_popular():
             NOT submission.hidden
             AND NOT submission.friends_only
             AND submission.favorites > 0
+            AND submission.browse_excluded IS NOT TRUE
         ORDER BY
             log(submission.favorites) +
                 submission.unixtime / 180000.0

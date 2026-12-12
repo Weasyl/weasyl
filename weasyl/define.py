@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import builtins
-import functools
+import dataclasses
+import html
 import os
 import time
 import hashlib
@@ -21,7 +22,6 @@ from urllib.parse import urlencode, urljoin
 
 import arrow
 from pyramid.threadlocal import get_current_request
-import requests
 import sqlalchemy as sa
 import sqlalchemy.orm
 from ada_url import URL
@@ -75,7 +75,7 @@ def record_timing(func):
 
 _sqlalchemy_url = config_obj.get('sqlalchemy', 'url')
 if config._in_test:
-    _sqlalchemy_url += '_test'
+    _sqlalchemy_url = os.environ["WEASYL_TEST_SQLALCHEMY_URL"]
 engine = meta.bind = sa.create_engine(
     _sqlalchemy_url,
     pool_use_lifo=True,
@@ -166,6 +166,7 @@ def _compile(template_name):
         _template_cache[template_name] = template = Template(
             pkgutil.get_data(__name__, 'templates/' + template_name).decode('utf-8'),
             filename=template_name,
+            filter=html.escape,
             globals={
                 "LOGIN": _sysname_for_stored_username,
                 "USER_TYPE": user_type,
@@ -211,7 +212,7 @@ def render(template_name, argv=()):
     Renders a template and returns the resulting HTML.
     """
     template = _compile(template_name)
-    return str(template(*argv))
+    return template.render(*argv)
 
 
 def titlebar(title, backtext=None, backlink=None):
@@ -359,7 +360,7 @@ def get_premium(userid: int) -> bool:
 @record_timing
 def _get_display_name(userid: int) -> str | None:
     """
-    Return the display name assiciated with `userid`; if no such user exists,
+    Return the display name associated with `userid`; if no such user exists,
     return None.
     """
     return engine.scalar("SELECT username FROM profile WHERE userid = %(user)s", user=userid)
@@ -759,9 +760,16 @@ def page_header_info(userid):
 class LoginForm:
     username: str
     sfw: bool
+    allow_unsafe_password: str | None
+
+    __replace__ = dataclasses.replace
 
 
-DEFAULT_LOGIN_FORM = LoginForm(username="", sfw=False)
+DEFAULT_LOGIN_FORM = LoginForm(
+    username="",
+    sfw=False,
+    allow_unsafe_password=None,
+)
 
 
 def common_page_start(userid, options=(), **extended_options):
@@ -892,6 +900,7 @@ _CHARACTER_SETTINGS_TYPE_EXTENSIONS = {
     "J": ".jpg",
     "P": ".png",
     "G": ".gif",
+    "W": ".webp",
     "T": ".txt",
     "H": ".htm",
     "M": ".mp3",
@@ -1024,20 +1033,6 @@ def query_string(query):
     return urlencode(pairs)
 
 
-def _requests_wrapper(func):
-    @functools.wraps(func)
-    def wrapper(*a, **kw):
-        try:
-            return func(*a, **kw)
-        except Exception as e:
-            raise WeasylError('httpError', level='info') from e
-
-    return wrapper
-
-
-http_get = _requests_wrapper(requests.get)
-
-
 def metric(*a, **kw):
     pass
 
@@ -1052,32 +1047,6 @@ def iso8601(unixtime):
 
 def parse_iso8601(s):
     return arrow.Arrow.strptime(s, '%Y-%m-%dT%H:%M:%SZ').int_timestamp + _UNIXTIME_OFFSET
-
-
-def paginate(results, backid, nextid, limit, key):
-    at_start = at_end = False
-    # if neither value is specified, we're definitely at the start
-    if not backid and not nextid:
-        at_start = True
-
-    # if we were cut short...
-    if len(results) <= limit:
-        if backid:
-            # if moving backward we're at the start
-            at_start = True
-        else:
-            # if moving forward we're at the end
-            at_end = True
-    elif backid:
-        # delete extraneous rows from the front if we're moving backward
-        del results[:-limit]
-    else:
-        # or from the back if we're moving forward
-        del results[limit:]
-
-    return (
-        None if at_start or not results else results[0][key],
-        None if at_end or not results else results[-1][key])
 
 
 _default_thumbs = cards.get_default_thumbnails(get_resource_path)

@@ -128,10 +128,6 @@ a.more > span, #header-messages a, .page-title a {
     color: #948822;
 }
 
-.color-off {
-    color: #943522;
-}
-
 .content .color-lighter {
     color: theme.$content-color-lighter;
 }
@@ -883,23 +879,10 @@ $comment-textbox-empty-height: 1.5em;  // 1lh
     fill: currentColor;
 }
 
-.icon-status {
-    width: 20px;
-    height: 20px;
-    background-image: url('../img/icons-status.png');
-    position: relative;
-    overflow: visible;
-}
-
 @media (min-resolution: 1.5x) {
     .icon-20 {
         background-image: url('../img/icons-20@2x.png');
         background-size: 60px 260px;
-    }
-
-    .icon-status {
-        background-image: url('../img/icons-status@2x.png');
-        background-size: 60px 20px;
     }
 }
 
@@ -939,30 +922,23 @@ a:hover .icon-report, button:hover .icon-report { background-position: -20px -24
 %icon-music { background-position: -40px -60px; }
 %icon-multi { background-position: -40px -80px; }
 
-.icon-status::after {
-    content: "";
-    display: block;
+.icon-status {
     width: 12px;
     height: 12px;
-    position: absolute;
-    left: 4px;
-    top: 4px;
+    margin-right: 4px;
     border-radius: 100%;
+    background-image: radial-gradient(5px at 46% 44%, #fff6, #fff0);
+    box-shadow: inset 0 0.5px 2px #0009, 0 0.5px 0 #fff8, 0 0 15px var(--icon-glow);
 }
 
-.icon-on { background-position: 0 0; }
-.icon-on::after {
-    box-shadow: 0 0 15px rgba(99,219,90,0.6);
+.icon-on {
+    background-color: #34bf29;
+    --icon-glow: rgba(99,219,90,0.6);
 }
 
-.icon-mid { background-position: -20px 0; }
-.icon-mid::after {
-    box-shadow: 0 0 15px rgba(219,198,90,0.6);
-}
-
-.icon-off { background-position: -40px 0; }
-.icon-off::after {
-    box-shadow: 0 0 15px rgba(231,85,56,0.6);
+.icon-mid {
+    background-color: #c0a729;
+    --icon-glow: rgba(219,198,90,0.6);
 }
 
 
@@ -2541,10 +2517,6 @@ $small-caps-ratio: 1.2;
         right: 16px;
         right: 1rem;
         top: 100%;
-    }
-
-    #user-actions .stream-status a {
-        padding-left: 1em;
     }
 
     #user-id {

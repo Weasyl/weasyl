@@ -219,7 +219,7 @@ def insert(
             parent=parentid or None,
             content=content,
             now=d.get_time(),
-        ).first()
+        ).one()
     elif updateid:
         commentid, created_at = d.engine.execute(
             "INSERT INTO siteupdatecomment (userid, targetid, parentid, content)"
@@ -229,7 +229,7 @@ def insert(
             update=updateid,
             parent=parentid or None,
             content=content,
-        ).first()
+        ).one()
         siteupdate.select_last.invalidate()
     else:
         commentid, created_at = d.engine.execute(
@@ -241,7 +241,7 @@ def insert(
             parent=parentid,
             content=content,
             now=d.get_time(),
-        ).first()
+        ).one()
 
     # Create notification
     if parentid and (userid != parentuserid):

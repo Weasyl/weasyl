@@ -119,7 +119,7 @@ def insert(
         content=content,
         unixtime=d.get_time(),
         settings=settings,
-    ).first()
+    ).one()
 
     # Create notification
     if parentid and userid != parentuserid:

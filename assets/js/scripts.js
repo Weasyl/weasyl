@@ -589,6 +589,7 @@ document.addEventListener('click', e => {
 
                     if (result.userid !== userid) {
                         location.reload();
+                        return;
                     }
 
                     newComment.dataset.id = result.id;

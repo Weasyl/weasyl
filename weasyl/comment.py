@@ -132,8 +132,6 @@ def insert(
     Create a new comment and any associated notifications.
 
     Returns a tuple of (``commentid``, ``created_at``) for the new comment.
-    If the underlying comment table is using ``unixtime``, the offset is
-    corrected before the timestamp is returned.
     """
     targetid_col = "targetid"
 

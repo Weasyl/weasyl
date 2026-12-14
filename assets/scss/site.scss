@@ -3570,7 +3570,6 @@ $journals-column-gap: 8px;
 #footer-info {
     padding: 2em 0;
     text-align: center;
-    font-size: theme.$font-size-base;
     line-height: 2.1;
     color: #939699;
 }
@@ -3584,6 +3583,10 @@ $journals-column-gap: 8px;
         position: absolute;
         top: 7.5em;
         right: 3em;
+    }
+
+    #footer-nav {
+        padding-right: 100px;  // space for wesley on Policy line
     }
 }
 
@@ -3628,23 +3631,31 @@ $journals-column-gap: 8px;
         width: 95px;
     }
 
-    #footer ul, #footer h1, #footer h2 {
-        height: 48px;
-        height: 3rem;
+    #footer h1, #footer h2 {
+        padding-bottom: 13px;
     }
 
     #footer ul {
         float: left;
-        padding: 0 1em;
+        padding: 0 1em 13px;
     }
 
     #footer-wesley {
         top: 4.5em;
     }
+
+    #footer-nav > .column {
+        display: flex;
+    }
+
+    #footer h1, #footer h2 {
+        flex-shrink: 0;
+    }
 }
 
 @media (min-width: 72em) {
     #footer-nav .column {
+        display: block;
         width: 14%;
         float: left;
         padding-right: 2.6%;

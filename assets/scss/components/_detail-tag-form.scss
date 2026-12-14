@@ -2,7 +2,6 @@
 @use '../theme';
 
 .tags-textarea {
-    font-size: 14px;
     box-sizing: border-box;
     width: 100% !important;
 }
@@ -24,10 +23,11 @@
 }
 
 $tag-background: #eee;
+$tag-line-height: 2rem;
 
 .tag {
     display: inline-block;
-    line-height: 1.75rem;
+    line-height: $tag-line-height;
     padding: 0 1em;
     border: 1px solid #ccc;
     border-radius: 4px;
@@ -44,7 +44,7 @@ $tag-background: #eee;
 .tag-actions {
     display: flex;
     align-items: center;
-    height: 1.75rem;
+    height: $tag-line-height;
     padding-left: 1em;
     gap: 16px;
 }

@@ -1725,9 +1725,6 @@ $notifs-color-active: #b9b9b9;
     max-height: 23em;
 }
 
-// Chrome and Firefox render small caps significantly differently, so implement small caps manually in the originally intended proportions used by Firefox
-$small-caps-ratio: 1.2;
-
 #header-nav a {
     display: block;
     font-size: theme.$font-size-large;
@@ -1824,8 +1821,6 @@ $small-caps-ratio: 1.2;
     }
 
     #header-nav ul {
-        letter-spacing: 0.1ex;
-        text-transform: uppercase;
         overflow: hidden;
     }
 
@@ -1837,12 +1832,7 @@ $small-caps-ratio: 1.2;
     #header-nav a {
         height: 4.5rem;
         line-height: 4.5rem;
-        font-size: math.div(theme.$font-size-large, $small-caps-ratio);
         padding: 0 0.4375rem;
-
-        &::first-letter {
-            font-size: $small-caps-ratio * 1em;
-        }
     }
 }
 
@@ -1865,10 +1855,6 @@ $small-caps-ratio: 1.2;
 
     #header-nav {
         left: 120px;
-    }
-
-    #header-nav a {
-        font-size: math.div(theme.$font-size-large, $small-caps-ratio);
     }
 }
 

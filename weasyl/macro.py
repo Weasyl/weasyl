@@ -7,7 +7,7 @@ from libweasyl.models import tables as t
 
 
 MACRO_EMAIL_ADDRESS = "weasyl@weasyl.com"
-MACRO_SUPPORT_ADDRESS = "support@weasyl.dev"
+MACRO_SUPPORT_ADDRESS = "support@weasyl.com"
 
 MACRO_BCRYPT_ROUNDS = 13
 
@@ -59,27 +59,27 @@ MACRO_FRIENDUSER_CHARACTER = (
     " WHERE ((userid, otherid) = (%i, ch.userid) OR (userid, otherid) = (ch.userid, %i)) AND settings !~ 'p'))")
 
 MACRO_SUBCAT_LIST = [
-    [1010, "Sketch"],
-    [1020, "Traditional"],
-    [1030, "Digital"],
-    [1040, "Animation"],
-    [1050, "Photography"],
-    [1060, "Design / Interface"],
-    [1070, "Modeling / Sculpture"],
-    [1075, "Crafts / Jewelry"],
-    [1078, "Sewing / Knitting"],
-    [1080, "Desktop / Wallpaper"],
-    [1999, "Other"],
-    [2010, "Story"],
-    [2020, "Poetry / Lyrics"],
-    [2030, "Script / Screenplay"],
-    [2999, "Other"],
-    [3010, "Original Music"],
-    [3020, "Cover Version"],
-    [3030, "Remix / Mashup"],
-    [3040, "Speech / Reading"],
-    [3500, "Embedded Video"],
-    [3999, "Other"],
+    (1010, "Sketch"),
+    (1020, "Traditional"),
+    (1030, "Digital"),
+    (1040, "Animation"),
+    (1050, "Photography"),
+    (1060, "Design / Interface"),
+    (1070, "Modeling / Sculpture"),
+    (1075, "Crafts / Jewelry"),
+    (1078, "Sewing / Knitting"),
+    (1080, "Desktop / Wallpaper"),
+    (1999, "Other"),
+    (2010, "Story"),
+    (2020, "Poetry / Lyrics"),
+    (2030, "Script / Screenplay"),
+    (2999, "Other"),
+    (3010, "Original Music"),
+    (3020, "Cover Version"),
+    (3030, "Remix / Mashup"),
+    (3040, "Speech / Reading"),
+    (3500, "Embedded Video"),
+    (3999, "Other"),
 ]
 
 
@@ -169,7 +169,6 @@ MACRO_URL_CHAR_PATH = "static/character/"
 MACRO_SYS_CHAR_PATH = os.path.join(MACRO_STORAGE_ROOT, MACRO_URL_CHAR_PATH)
 
 MACRO_SYS_LOG_PATH = os.path.join(MACRO_STORAGE_ROOT, "log/")
-MACRO_SYS_TEMP_PATH = os.path.join(MACRO_STORAGE_ROOT, "temp/")
 MACRO_SYS_CONFIG_PATH = os.path.join(MACRO_APP_ROOT, "config/")
 MACRO_SYS_STAFF_CONFIG_PATH = os.path.join(MACRO_SYS_CONFIG_PATH, "weasyl-staff.py")
 

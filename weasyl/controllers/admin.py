@@ -1,9 +1,11 @@
+import datetime
+
 from pyramid.httpexceptions import HTTPSeeOther
 from pyramid.response import Response
 
 from libweasyl import staff
 
-from weasyl import moderation, profile, siteupdate
+from weasyl import moderation, profile
 from weasyl.error import WeasylError
 from weasyl.controllers.decorators import admin_only
 from weasyl.controllers.decorators import token_checked
@@ -16,73 +18,6 @@ import weasyl.define as d
 @admin_only
 def admincontrol_(request):
     return Response(d.webpage(request.userid, "admincontrol/admincontrol.html", title="Admin Control Panel"))
-
-
-_BLANK_SITE_UPDATE = {
-    'updateid': None,
-    'title': "",
-    'content': "",
-    'wesley': False,
-}
-
-
-@admin_only
-def admincontrol_siteupdate_get_(request):
-    return Response(d.webpage(request.userid, "admincontrol/siteupdate.html", (_BLANK_SITE_UPDATE,), title="Submit Site Update"))
-
-
-@admin_only
-@token_checked
-def admincontrol_siteupdate_post_(request):
-    title = request.POST["title"].strip()
-    content = request.POST["content"].strip()
-    wesley = "wesley" in request.POST
-
-    if not title:
-        raise WeasylError("titleInvalid")
-
-    if not content:
-        raise WeasylError("contentInvalid")
-
-    updateid = siteupdate.create(
-        userid=request.userid,
-        title=title,
-        content=content,
-        wesley=wesley,
-    )
-
-    raise HTTPSeeOther(location="/site-updates/%d" % (updateid,))
-
-
-@admin_only
-def site_update_edit_(request):
-    updateid = int(request.matchdict['update_id'])
-    update = siteupdate.select_view(updateid)
-    return Response(d.webpage(request.userid, "admincontrol/siteupdate.html", (update,), title="Edit Site Update"))
-
-
-@admin_only
-@token_checked
-def site_update_put_(request):
-    updateid = int(request.matchdict['update_id'])
-    title = request.POST["title"].strip()
-    content = request.POST["content"].strip()
-    wesley = "wesley" in request.POST
-
-    if not title:
-        raise WeasylError("titleInvalid")
-
-    if not content:
-        raise WeasylError("contentInvalid")
-
-    siteupdate.edit(
-        updateid=updateid,
-        title=title,
-        content=content,
-        wesley=wesley,
-    )
-
-    return HTTPSeeOther(location="/site-updates/%d" % (updateid,))
 
 
 @admin_only
@@ -108,11 +43,24 @@ def admincontrol_manageuser_post_(request):
     if request.userid != userid and userid in staff.ADMINS and request.userid not in staff.DIRECTORS:
         raise WeasylError('InsufficientPermissions')
 
+    if 'ch_birthday' in request.POST:
+        birthday_str = request.POST.getone('birthday')
+
+        if birthday_str:
+            try:
+                birthday = datetime.datetime.strptime(birthday_str, "%Y-%m-%d").date()
+            except ValueError:
+                raise WeasylError("birthdayInvalid")
+        else:
+            birthday = profile.REMOVAL
+    else:
+        birthday = profile.NO_UPDATE
+
     profile.do_manage(request.userid, userid,
                       username=request.params.get('username', '').strip() if 'ch_username' in request.params else None,
                       full_name=request.params.get('full_name', '').strip() if 'ch_full_name' in request.params else None,
                       catchphrase=request.params.get('catchphrase', '').strip() if 'ch_catchphrase' in request.params else None,
-                      birthday=request.params.get('birthday', '') if 'ch_birthday' in request.params else None,
+                      birthday=birthday,
                       gender=request.params.get('gender', '') if 'ch_gender' in request.params else None,
                       country=request.params.get('country', '') if 'ch_country' in request.params else None,
                       remove_social=request.params.getall('remove_social'),

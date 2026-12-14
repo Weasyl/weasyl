@@ -1,14 +1,26 @@
+import logging
 import re
 from collections import namedtuple
+from collections.abc import Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import quote as urlquote
+
+import requests
+from psycopg2.errorcodes import UNIQUE_VIOLATION
+from sqlalchemy.exc import OperationalError
 
 from libweasyl.cache import region
 
 from weasyl import config
 from weasyl import define as d
 from weasyl import macro as m
-from weasyl.error import PostgresError, WeasylError
+from weasyl.error import WeasylError
+from weasyl.users import Username
+
+
+logger = logging.getLogger(__name__)
+
 
 _MAX_PRICE = 99999999
 
@@ -65,9 +77,9 @@ def _fetch_rates_no_cache_failure():
         return None
 
     try:
-        response = d.http_get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
-    except WeasylError:
-        # http_get already logged the exception
+        response = requests.get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
+    except Exception:
+        logger.error("Fetching exchange rates failed", exc_info=True)
         return None
 
     rates = {'EUR': 1.0}
@@ -147,52 +159,98 @@ def currency_ratio(valuecode, targetcode):
     return r2 / r1
 
 
-def select_list(userid):
-    query = d.engine.execute("""
-        SELECT classid, title, amount_min, amount_max, settings, priceid FROM commishprice
-        WHERE userid = %(userid)s ORDER BY classid, title
-    """, userid=userid)
+@dataclass(frozen=True, slots=True)
+class CommissionPrice:
+    priceid: int
+    title: str
+    amount_min: int
+    amount_max: int  # 0 indicates no maximum
+    settings: str
 
-    classes = d.engine.execute("""
-        SELECT classid, title FROM commishclass
-        WHERE userid = %(id)s ORDER BY title
-    """, id=userid)
 
-    content = d.engine.scalar("""
-        SELECT content FROM commishdesc
-        WHERE userid = %(id)s
-    """, id=userid)
+@dataclass(frozen=True, slots=True)
+class CommissionClass:
+    classid: int
+    title: str
+    prices: list[CommissionPrice]
 
-    preference_tags = d.engine.execute("""
-        SELECT DISTINCT tag.title FROM searchtag tag
-        JOIN artist_preferred_tags pref ON pref.tagid = tag.tagid
-        WHERE pref.targetid = %(userid)s
-    """, userid=userid).fetchall()
 
-    optout_tags = d.engine.execute("""
-        SELECT DISTINCT tag.title FROM searchtag tag
-        JOIN artist_optout_tags pref ON pref.tagid = tag.tagid
-        WHERE pref.targetid = %(userid)s
-    """, userid=userid).fetchall()
+@dataclass(frozen=True, slots=True)
+class CommissionInfo:
+    classes: Sequence[CommissionClass]
+    content: str
 
-    return {
-        "userid": userid,
-        "class": [{
-            "classid": i.classid,
-            "title": i.title,
-        } for i in classes],
-        "price": [{
-            "classid": i.classid,
-            "title": i.title,
-            "amount_min": i.amount_min,
-            "amount_max": i.amount_max,
-            "settings": i.settings,
-            "priceid": i.priceid,
-        } for i in query],
-        "content": content if content else "",
-        "tags": [tag.title for tag in preference_tags],
-        "opt_out": [tag.title for tag in optout_tags],
+
+def select(userid: int) -> CommissionInfo:
+    classes: dict[int, CommissionClass] = {
+        row.classid: CommissionClass(
+            classid=row.classid,
+            title=row.title,
+            prices=[],
+        )
+        for row in d.engine.execute(
+            "SELECT classid, title FROM commishclass"
+            " WHERE userid = %(userid)s"
+            " ORDER BY title",
+            userid=userid,
+        )
     }
+
+    for row in d.engine.execute(
+        "SELECT priceid, classid, title, amount_min, amount_max, settings FROM commishprice"
+        " WHERE userid = %(userid)s"
+        " ORDER BY classid, title",
+        userid=userid,
+    ):
+        classes[row.classid].prices.append(
+            CommissionPrice(
+                priceid=row.priceid,
+                title=row.title,
+                amount_min=row.amount_min,
+                amount_max=row.amount_max,
+                settings=row.settings,
+            )
+        )
+
+    content: str | None = d.engine.scalar(
+        "SELECT content FROM commishdesc"
+        " WHERE userid = %(userid)s",
+        userid=userid,
+    )
+
+    return CommissionInfo(
+        classes=list(classes.values()),
+        content=content or "",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class TagPreferences:
+    preferred: list[str]
+    opt_out: list[str]
+
+
+def select_tag_preferences(userid: int) -> TagPreferences:
+    preferred: list[str] = d.engine.execute(
+        "SELECT tag.title FROM searchtag tag"
+        " JOIN artist_preferred_tags pref USING (tagid)"
+        " WHERE pref.targetid = %(userid)s"
+        " ORDER BY tag.title",
+        userid=userid,
+    ).scalars().all()
+
+    opt_out: list[str] = d.engine.execute(
+        "SELECT tag.title FROM searchtag tag"
+        " JOIN artist_optout_tags pref USING (tagid)"
+        " WHERE pref.targetid = %(userid)s"
+        " ORDER BY tag.title",
+        userid=userid,
+    ).scalars().all()
+
+    return TagPreferences(
+        preferred=preferred,
+        opt_out=opt_out,
+    )
 
 
 def select_commissionable(userid, q, commishclass, min_price, max_price, currency, offset, limit):
@@ -215,13 +273,13 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
 
     TODO:
         - relax the requirement for setting up commission classes
-        - redo the entire thing when (if) commissioninfo has (gets) a better schema
+        - redo the entire thing when (if) commissioninfo gets a better schema
 
     :param userid: The user making the request
     :param q: "Content" query / tags, weight artists with "preferred content" tags that match these higher
     :param commishclass: Only return artists with at least one commission class containing this keyword
-    :param min_price: Do not return artists with a minimum price below this value
-    :param max_price: Do not return artists with a minimum price above this value
+    :param min_price: Do not return artists with all minimum(!) prices below this value
+    :param max_price: Do not return artists with all minimum prices above this value
     :param currency: The single-character currency code to convert the returned results in,
                      as defined in commishprice.settings
     :param offset: Results set offset for pagination. Must be a positive Number
@@ -234,33 +292,31 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
             GREATEST(MAX(cp.amount_max), MAX(cp.amount_min)) AS pricemax,
             MIN(cp.settings) AS pricesettings,
             MAX(d.content) AS description,
-            COUNT(preftag.tagid) AS tagcount,
             STRING_AGG(DISTINCT cc.title, ', ') AS class
         FROM commishclass cc
 
-        JOIN profile p ON cc.userid = p.userid
+        JOIN profile p USING (userid)
 
-        JOIN login ON p.userid = login.userid
+        JOIN login USING (userid)
+
+        LEFT JOIN commishdesc d USING (userid)
 
         JOIN commishprice cp ON cp.classid = cc.classid
             AND cp.userid = p.userid
             AND cp.settings NOT LIKE '%%a'
-
-        LEFT JOIN commishdesc d ON p.userid = d.userid
 
         LEFT JOIN artist_preferred_tags prefmap ON p.userid = prefmap.targetid
 
         LEFT JOIN searchtag preftag ON prefmap.tagid = preftag.tagid
             AND preftag.title = ANY(%(tags)s)
 
-        WHERE LOWER(cc.title) LIKE %(cclasslike)s
+        WHERE cc.title ILIKE ('%%' || %(cclass)s || '%%')
         AND p.settings ~ '^[os]'
         AND NOT EXISTS (SELECT FROM permaban WHERE permaban.userid = login.userid)
         AND NOT EXISTS (SELECT FROM suspension WHERE suspension.userid = login.userid)
         AND login.voucher IS NOT NULL
         AND NOT EXISTS (
-            SELECT 0
-            FROM searchtag tag
+            SELECT FROM searchtag tag
             JOIN artist_optout_tags map ON map.tagid = tag.tagid
             WHERE tag.title = ANY(%(tags)s)
             AND map.targetid = p.userid
@@ -270,12 +326,12 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
         for c in CURRENCY_CHARMAP:
             local_min = convert_currency(min_price, currency, c)
             if local_min:
-                stmt.append("AND NOT (cp.settings ~ '^%s' AND cp.amount_min < %f)\n" % (c, local_min))
+                stmt.append("AND NOT (cp.settings = '%s' AND cp.amount_min < %f)\n" % (c, local_min))
     if max_price:
         for c in CURRENCY_CHARMAP:
             local_max = convert_currency(max_price, currency, c)
             if local_max:
-                stmt.append("AND NOT (cp.settings ~ '^%s' AND cp.amount_min > %f)\n" % (c, local_max))
+                stmt.append("AND NOT (cp.settings = '%s' AND cp.amount_min > %f)\n" % (c, local_max))
     tags = q.lower().split()
     if userid:
         stmt.append(m.MACRO_IGNOREUSER % (userid, "p"))
@@ -290,7 +346,7 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
         # however, we want the other orderings to really have more importance overall,
         # so it's lumped into two categories of "close" (<=2) and "not close" (>2)
         stmt.append("""
-            LEAST(GREATEST(MIN(LEVENSHTEIN(LOWER(cc.title), %(cclass)s)), 2), 3),
+            every(levenshtein_less_equal(LOWER(cc.title), %(cclass)s, 2) > 2),
         """)
         # As well, use searched class as a tag for purposes of finding "tagged" examples of an artists work
         tags.append(commishclass)
@@ -298,11 +354,9 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
             COALESCE(COUNT(preftag.tagid), 0) DESC, p.latest_submission_time DESC
         LIMIT %(limit)s OFFSET %(offset)s
     """)
-    # to allow partial matches on commishclass
-    cclasslike = "%" + commishclass + "%"
     max_rating = d.get_rating(userid)
     query = d.engine.execute("".join(stmt), limit=limit, min=min_price,
-                             max=max_price, cclass=commishclass, cclasslike=cclasslike,
+                             max=max_price, cclass=commishclass,
                              tags=tags, rating=max_rating, offset=offset)
 
     def prepare(info):
@@ -310,14 +364,13 @@ def select_commissionable(userid, q, commishclass, min_price, max_price, currenc
         dinfo['localmin'] = convert_currency(info.pricemin, info.pricesettings, currency)
         dinfo['localmax'] = convert_currency(info.pricemax, info.pricesettings, currency)
         if tags:
-            terms = ["user:" + d.get_sysname(info.username)] + ["|" + tag for tag in tags]
+            terms = ["user:" + Username.from_stored(info.username).sysname] + ["|" + tag for tag in tags]
             dinfo['searchquery'] = "q=" + urlquote(" ".join(terms).encode("utf-8"))
         else:
             dinfo['searchquery'] = ""
         return dinfo
 
-    results = [prepare(i) for i in query]
-    return results
+    return [prepare(i) for i in query]
 
 
 def create_commission_class(userid, title):
@@ -338,7 +391,9 @@ def create_commission_class(userid, title):
             title=title,
         )
         return classid
-    except PostgresError:
+    except OperationalError as e:
+        if e.orig.pgcode != UNIQUE_VIOLATION:
+            raise
         raise WeasylError("commishclassExists")
 
 
@@ -376,8 +431,10 @@ def create_price(userid, price, currency="", settings=""):
             amount_max=price.amount_max,
             settings=settings,
         )
-    except PostgresError:
-        return WeasylError("titleExists")
+    except OperationalError as e:
+        if e.orig.pgcode != UNIQUE_VIOLATION:
+            raise
+        raise WeasylError("titleExists")
 
 
 def edit_class(userid, commishclass):
@@ -391,7 +448,9 @@ def edit_class(userid, commishclass):
             class_=commishclass.classid,
             user=userid,
         )
-    except PostgresError:
+    except OperationalError as e:
+        if e.orig.pgcode != UNIQUE_VIOLATION:
+            raise
         raise WeasylError("titleExists")
 
 

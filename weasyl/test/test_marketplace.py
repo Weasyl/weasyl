@@ -6,7 +6,7 @@ from weasyl.test import db_utils
 from weasyl import commishinfo, define as d, orm, profile, searchtag
 
 
-@pytest.mark.usefixtures('db')
+@pytest.mark.usefixtures('db', 'cache')
 @pytest.mark.parametrize(['args', 'result_order'], [
     # test that the broadest terms return all users in the right order
     ({
@@ -81,7 +81,7 @@ def test_commish_search(args, result_order):
     assert rids == result_order
 
 
-@pytest.mark.usefixtures('db')
+@pytest.mark.usefixtures('db', 'cache')
 def test_commish_search_invalid():
     # searcher
     u1 = db_utils.create_user(username="searcher")
@@ -91,7 +91,7 @@ def test_commish_search_invalid():
 
     # user open for commission but without any commish classes
     u3 = create_commish_searchable_user("u3")
-    classid = commishinfo.select_list(u3)["class"][0]["classid"]
+    classid = commishinfo.select(u3).classes[0].classid
     commishinfo.remove_class(u3, classid)
 
     # user meets all requirements, but is suspended
@@ -117,15 +117,51 @@ def test_commish_search_invalid():
     assert not results
 
 
+def test_cross_currency_comparison():
+    searcher = db_utils.create_user(username="searcher")
+
+    # JPY:USD ratio <1
+    jpy_seller = create_commish_searchable_user("jpy-seller", currency="y")
+
+    # EUR:USD ratio >1
+    eur_seller = create_commish_searchable_user("eur-seller", currency="e")
+
+    results = commishinfo.select_commissionable(
+        userid=searcher,
+        q="",
+        commishclass="",
+        min_price=0,
+        max_price=commishinfo.parse_currency("9.99"),
+        currency="",
+        offset=0,
+        limit=10,
+    )
+    assert [r['userid'] for r in results] == [jpy_seller]
+
+    results = commishinfo.select_commissionable(
+        userid=searcher,
+        q="",
+        commishclass="",
+        min_price=commishinfo.parse_currency("10.01"),
+        max_price=0,
+        currency="",
+        offset=0,
+        limit=10,
+    )
+    assert [r['userid'] for r in results] == [eur_seller]
+
+
 def create_commish_searchable_user(username, commish_status='o', commishclass='badge',
                                    minprice="10.00", maxprice="15.00", currency='', submittime=arrow.get(1)):
     user = db_utils.create_user(username=username)
     profile.edit_profile_settings(
         userid=user,
+        set_trade=profile.EXCHANGE_SETTING_NOT_ACCEPTING,
+        set_request=profile.EXCHANGE_SETTING_NOT_ACCEPTING,
         set_commission=profile.get_exchange_setting(profile.EXCHANGE_TYPE_COMMISSION, commish_status)
     )
     commishinfo.create_commission_class(user, commishclass)
-    classid = commishinfo.select_list(user)["class"][0]["classid"]
+    classid = commishinfo.select(user).classes[0].classid
     assert classid
 
     price = orm.CommishPrice()

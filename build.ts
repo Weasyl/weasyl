@@ -3,10 +3,7 @@ import { encodeBase64Url } from '@std/encoding/base64url';
 import { parseArgs } from '@std/cli/parse-args';
 import { mapValues } from '@std/collections/map-values';
 import * as path from '@std/path';
-import autoprefixer from 'autoprefixer';
 import esbuild from 'esbuild';
-import postcss from 'postcss';
-import * as sass from 'sass-embedded';
 
 type Awaitable<T> = T | PromiseLike<T>;
 type Timer = ReturnType<typeof setTimeout>;
@@ -19,7 +16,7 @@ interface TaskResult {
     /** Inputs that can change the output of this task (not always comprehensive, but good enough for watch mode). */
     readonly inputs: readonly Source[];
 
-    /** Key/value pairs to be written to manifest.json, mapping asset ids to hash-suffixed output file paths. */
+    /** Key/value pairs to be written to rev-manifest.json, mapping asset ids to hash-suffixed output file paths. */
     readonly entries: readonly (readonly [string, string])[];
 
     /** Any further build work that wasn’t required in order to compute {@link entries}. */
@@ -64,6 +61,9 @@ type Source =
 
 class Context {
     readonly absoluteAssetsRoot: string;
+    #cssWorker: Worker;
+    #cssWorkerNextMessageId = 1;
+    #cssWorkerRequests = new Map<number, (data: object) => void>();
 
     constructor(
         readonly verbose: boolean,
@@ -71,6 +71,41 @@ class Context {
         readonly outputRoot: string,
     ) {
         this.absoluteAssetsRoot = path.resolve(assetsRoot);
+
+        const cssWorker = new Worker(new URL('./build-css.ts', import.meta.url), {
+            name: 'CSS worker',
+            type: 'module',
+            deno: {
+                permissions: {
+                    env: [
+                        'CI',
+                        'SASS_PATH',
+                        'BROWSERSLIST_DISABLE_CACHE',
+                        'BROWSERSLIST_IGNORE_OLD_DATA',
+                        'AUTOPREFIXER_GRID',
+                    ],
+                    read: [assetsRoot],
+                },
+            },
+        });
+
+        cssWorker.onerror = cssWorker.onmessageerror = onCssWorkerFatal;
+
+        cssWorker.onmessage = (e: MessageEvent<{messageId?: unknown} | null | undefined>) => {
+            const resolve = mapPop(this.#cssWorkerRequests, e.data?.messageId);
+
+            if (resolve !== undefined) {
+                resolve(e.data as object);
+                return;
+            }
+
+            console.error('bad message from CSS worker: %o', e.data);
+            throw new TypeError('bad message from CSS worker');
+        };
+
+        // XXX: There appears to be no way (as of Deno 2.8) to handle a worker `close`ing itself. Messages will just be silently dropped.
+
+        this.#cssWorker = cssWorker;
     }
 
     resolveSource(source: Source) {
@@ -92,6 +127,54 @@ class Context {
     resolveOutput(output: string) {
         return path.join(this.outputRoot, output);
     }
+
+    sendCssWork(request: CssRequestData): Promise<object> {
+        const messageId = this.#cssWorkerNextMessageId++;
+        const {promise, resolve} = Promise.withResolvers<object>();
+        this.#cssWorkerRequests.set(messageId, resolve);
+
+        this.#cssWorker.postMessage({...request, messageId} satisfies CssRequest);
+
+        return promise;
+    }
+
+    [Symbol.dispose]() {
+        this.#cssWorker.terminate();
+    }
+}
+
+const onCssWorkerFatal = () => {
+    // Uncaught errors are already logged by the runtime, and `messageerror` should never happen, so we don't bother with more detailed logging.
+    throw new Error('fatal event from CSS worker');
+};
+
+// deno-lint-ignore ban-types
+type NotUndefined = {} | null;
+
+const mapPop = <K, V extends NotUndefined>(map: Map<K, V>, key: K): V | undefined => {
+    const value = map.get(key);
+
+    if (value === undefined) {
+        return undefined;
+    }
+
+    map.delete(key);
+    return value;
+};
+
+interface CssRequestData {
+    resolvedSource: string;
+}
+
+export interface CssRequest extends CssRequestData {
+    messageId: number;
+}
+
+export interface CssResponse {
+    messageId: number;
+    css: string;
+    loadedUrls: string[];
+    warnings: string[];
 }
 
 /** Indicates that error information was already written to stderr. */
@@ -244,7 +327,7 @@ class CopyUnversionedStaticFile implements Task<Touch> {
     }
 }
 
-const shortHash = async (data: Uint8Array) =>
+const shortHash = async (data: Uint8Array<ArrayBuffer>) =>
     getShortDigest(new Uint8Array(await crypto.subtle.digest('SHA-512', data)));
 
 class CopyStaticFile implements Task<Touch> {
@@ -373,6 +456,8 @@ const updateSet = <T>(set: Set<T>, values: Iterable<T>) => {
     }
 };
 
+const canGet = (x: unknown): x is Readonly<Record<string, unknown>> => x != null;
+
 class Sass implements Task<Touch & {images: TaskResultWithInputMap}> {
     readonly #spec: SourceOutputPair<RelativeSource>;
 
@@ -384,18 +469,27 @@ class Sass implements Task<Touch & {images: TaskResultWithInputMap}> {
     }
 
     async run(ctx: Context, deps: Provided<Touch & {images: TaskResultWithInputMap}>): Promise<TaskResult> {
-        const sassResult = await sass.compileAsync(ctx.resolveSource(this.#spec.from), {
-            style: 'compressed',
-        });
+        const resolvedSource = ctx.resolveSource(this.#spec.from);
 
-        const result = postcss([autoprefixer()]).process(sassResult.css, {
-            from: undefined,
-            map: false,
-        });
+        const response = await ctx.sendCssWork({resolvedSource});
 
-        result.warnings().forEach(warning => {
-            console.error(String(warning));
-        });
+        if (
+            !canGet(response)
+            || typeof response.css !== 'string'
+            || !Array.isArray(response.loadedUrls)
+            || !response.loadedUrls.every(x => typeof x === 'string')
+            || !Array.isArray(response.warnings)
+            || !response.warnings.every(x => typeof x === 'string')
+        ) {
+            throw new TypeError('bad response from CSS worker');
+        }
+        //response satisfies CssResponse;
+        // ... is the intent here, but that doesn't typecheck in current TypeScript, even though the compiler essentially knows it.
+
+        for (const warning of response.warnings) {
+            // NOTE: workers can already write to stdout/stderr (and read from stdin!)
+            console.error(warning);
+        }
 
         // ew
         const images = await deps.images;
@@ -416,7 +510,7 @@ class Sass implements Task<Touch & {images: TaskResultWithInputMap}> {
 
         const subresourceInputs = new Set<Source>();
 
-        const urlTranslatedCss = result.css.replace(/(url\()([^)]*)\)/gi, (_match: string, left: string, link: string) => {
+        const urlTranslatedCss = response.css.replace(/(url\()([^)]*)\)/gi, (_match: string, left: string, link: string) => {
             if (/^["']./.test(link) && link.slice(-1) === link.charAt(0)) {
                 link = link.slice(1, -1);
             }
@@ -441,7 +535,9 @@ class Sass implements Task<Touch & {images: TaskResultWithInputMap}> {
         return {
             inputs: [
                 ...subresourceInputs,
-                ...sassResult.loadedUrls.map(url =>
+
+                // untrusted, but declaring invalid inputs should be harmless
+                ...response.loadedUrls.map(url =>
                     removePrefix(path.fromFileUrl(url), ctx.absoluteAssetsRoot + '/')),
             ],
             entries: [[this.#spec.to, outputPath]],
@@ -450,31 +546,32 @@ class Sass implements Task<Touch & {images: TaskResultWithInputMap}> {
     }
 }
 
-class EsbuildFiles implements Task<Touch, TaskResult, esbuild.BuildContext> {
+class EsbuildFilesWithDeps<Deps extends AnyDependencies> implements Task<Touch & Deps, TaskResult, esbuild.BuildContext> {
     #relativePaths: readonly SourceOutputSame[];
-    #options: esbuild.BuildOptions;
+    #options: (d: Provided<Deps>) => Awaitable<esbuild.BuildOptions>;
 
     constructor(
         relativePaths: readonly SourceOutputSame[],
-        options: esbuild.BuildOptions,
-        readonly dependencies: Providers<Touch>,
+        options: (d: Provided<Deps>) => Awaitable<esbuild.BuildOptions>,
+        readonly dependencies: Providers<Touch & Deps>,
     ) {
         this.#relativePaths = relativePaths;
         this.#options = options;
     }
 
-    private createBuildContext(ctx: Context, entryPoints: string[]) {
+    private async createBuildContext(ctx: Context, deps: Provided<Deps>, entryPoints: string[]) {
         return esbuild.context({
             entryPoints,
             outdir: '.',  // `outdir` is required even when `write: false`
             outbase: ctx.assetsRoot,
             bundle: true,
             minify: true,
-            target: 'es5',
+            target: 'es6',
             banner: {
                 js: '"use strict";',
             },
-            ...this.#options,
+            mangleProps: /^m_/,
+            ...await this.#options(deps),
             write: false,
             metafile: true,
         });
@@ -482,13 +579,13 @@ class EsbuildFiles implements Task<Touch, TaskResult, esbuild.BuildContext> {
 
     async run(
         ctx: Context,
-        deps: Provided<Touch>,
+        deps: Provided<Touch & Deps>,
         buildContext: Awaited<ReturnType<typeof this.createBuildContext>> | null,
-    ): Promise<TaskResultWithCache<typeof buildContext & NonNullable<unknown>>> {
+    ): Promise<TaskResultWithCache<NonNullable<typeof buildContext>>> {
         const entryPoints = this.#relativePaths.map(p => ctx.resolveSource(p));
         const cwd = Deno.cwd();
 
-        buildContext ??= await this.createBuildContext(ctx, entryPoints);
+        buildContext ??= await this.createBuildContext(ctx, deps, entryPoints);
 
         const result = await buildContext.rebuild();
 
@@ -521,7 +618,7 @@ class EsbuildFiles implements Task<Touch, TaskResult, esbuild.BuildContext> {
             const {assetId} = outputsByAbsPath.get(outputFile.path)!;
             const bundleContents = outputFile.contents;
 
-            const shortDigest = await shortHash(bundleContents);
+            const shortDigest = await shortHash(bundleContents satisfies Uint8Array as Uint8Array<ArrayBuffer>);
 
             const outputPath = addFilenameSuffix(assetId, shortDigest);
 
@@ -547,6 +644,16 @@ class EsbuildFiles implements Task<Touch, TaskResult, esbuild.BuildContext> {
             ),
             cache: buildContext,
         };
+    }
+}
+
+class EsbuildFiles extends EsbuildFilesWithDeps<Touch> {
+    constructor(
+        relativePaths: readonly SourceOutputSame[],
+        options: esbuild.BuildOptions,
+        dependencies: Providers<Touch>,
+    ) {
+        super(relativePaths, () => options, dependencies);
     }
 }
 
@@ -587,64 +694,109 @@ class CreateFolders implements Task<Record<string, never>> {
     }
 }
 
+const getSingleEntry = (result: TaskResult, expectedKey: string): string => {
+    const {entries} = result;
+
+    if (entries.length !== 1 || entries[0][0] !== expectedKey) {
+        console.error('Expected task to produce single entry with key %o, but got %o.', expectedKey, entries);
+        throw new Error();
+    }
+
+    return entries[0][1];
+};
+
 const touch = new CreateFolders([
     'css',
     'fonts',
     'img/help',
+    'js/mod',
     'js/ruffle',
 ]);
 
 const images = new CopyStaticFiles('img', {touch});
 
-const PRIVATE_FIELDS_ESM: esbuild.BuildOptions = {
-    format: 'esm',
+const marked = new CopyStaticFile('js/marked.js', {touch});
+
+const ruffle = new CopyStaticFile({
+    from: new PackageSource('@ruffle-rs/ruffle', 'ruffle.js'),
+    to: 'js/ruffle/ruffle.js',
+}, {touch});
+
+const PRIVATE_FIELDS: esbuild.BuildOptions = {
     target: [
         'chrome84',
         'firefox90',
         'ios15',
         'safari15',
     ],
+};
+
+const PRIVATE_FIELDS_ESM: esbuild.BuildOptions = {
+    ...PRIVATE_FIELDS,
+    format: 'esm',
     banner: {},
 };
 
 const tasks: readonly AnyTask[] = [
     touch,
     images,
+    marked,
     new Sass({from: 'scss/site.scss', to: 'css/site.css'}, {touch, images}),
     new Sass({from: 'scss/help.scss', to: 'css/help.css'}, {touch, images}),
     new Sass({from: 'scss/imageselect.scss', to: 'css/imageselect.css'}, {touch, images}),
     new Sass({from: 'scss/mod.scss', to: 'css/mod.css'}, {touch, images}),
     new Sass({from: 'scss/signup.scss', to: 'css/signup.css'}, {touch, images}),
-    new EsbuildFiles(['js/scripts.js'], {}, {touch}),
+    new EsbuildFilesWithDeps<{marked: TaskResult}>([
+        'js/scripts.js',
+    ], async (deps) => {
+        const markedSrc = getSingleEntry(await deps.marked, 'js/marked.js');
+
+        return ({
+            define: {
+                MARKED_SRC: JSON.stringify('/' + markedSrc),
+            },
+        });
+    }, {touch, marked}),
     new EsbuildFiles([
-        'js/main.js',
+        'js/search.js',
+        'js/zxcvbn-check.js',
+    ], {}, {touch}),
+
+    // main.js has a `Link: …;rel=preload`, and Cloudflare’s Early Hints implementation doesn’t support `modulepreload` yet
+    new EsbuildFiles(['js/main.js'], PRIVATE_FIELDS, {touch}),
+
+    new EsbuildFiles([
+        'js/forms.js',
+        'js/login-box.js',
         'js/message-list.js',
+        'js/notification-list.js',
+        'js/rating-override.js',
         'js/tags-edit.js',
-        'js/signup.js',
+        'js/submit.js',
+        'js/view-count.js',
+        'js/mod/suspenduser.js',
     ], PRIVATE_FIELDS_ESM, {touch}),
-    new EsbuildFiles(['js/flash.js'], {
-        format: 'esm',
-        target: 'es6',
-        banner: {},
-    }, {touch}),
+    new EsbuildFilesWithDeps<{ruffle: TaskResult}>([
+        'js/flash.js',
+    ], async (deps) => {
+        const ruffleSrc = getSingleEntry(await deps.ruffle, 'js/ruffle/ruffle.js');
+
+        return ({
+            ...PRIVATE_FIELDS_ESM,
+            define: {
+                RUFFLE_SRC: JSON.stringify('/' + ruffleSrc),
+            },
+        });
+    }, {touch, ruffle}),
     new CopyStaticFiles('img/help', {touch}),
     new CopyUnversionedStaticFile('opensearch.xml', {touch}),
 
     // libraries
     new CopyStaticFile('js/jquery-2.2.4.min.js', {touch}),
     new CopyStaticFile('js/imageselect.js', {touch}),
-    new CopyStaticFile('js/marked.js', {touch}),
     new CopyStaticFile('js/zxcvbn.js', {touch}),
     new CopyRuffleComponents({touch}),
-    new CopyStaticFile({
-        from: new PackageSource('@ruffle-rs/ruffle', 'ruffle.js'),
-        to: 'js/ruffle/ruffle.js',
-    }, {touch}),
-
-    // site
-    new CopyStaticFile('js/notification-list.js', {touch}),
-    new CopyStaticFile('js/search.js', {touch}),
-    new CopyStaticFile('js/zxcvbn-check.js', {touch}),
+    ruffle,
 ];
 
 const ORDER_UNSET = -1;
@@ -721,7 +873,7 @@ const main = async () => {
     const manifestPath = path.join(outputRoot, 'rev-manifest.json');
 
     const verbose = !args.watch;
-    const ctx: Context = new Context(verbose, assetsRoot, outputRoot);
+    using ctx: Context = new Context(verbose, assetsRoot, outputRoot);
 
     // Node:
     //     apparently no race on Linux (uncomfortable and not documented; I would expect watcher readiness to be async): https://github.com/nodejs/node/issues/52601

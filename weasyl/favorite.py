@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from typing import Literal
 
-from weasyl import collection
 from weasyl import define as d
 from weasyl import frienduser
 from weasyl import ignoreuser
 from weasyl import macro as m
 from weasyl import media
 from weasyl import welcome
+from weasyl.collection import find_notify
 from weasyl.error import WeasylError
+from weasyl.users import Username
 
 
 def select_submit_query(userid, rating, otherid=None, backid=None, nextid=None):
@@ -117,7 +118,7 @@ def select_char(userid, rating, limit, otherid, backid=None, nextid=None):
         "unixtime": i[3],
         "userid": i[4],
         "username": i[5],
-        "sub_media": character.fake_media_items(i[0], i[4], d.get_sysname(i[5]), i[6]),
+        "sub_media": character.fake_media_items(i[0], i[4], Username.from_stored(i[5]).sysname, i[6]),
     } for i in d.execute("".join(statement))]
 
     return query[::-1] if backid else query
@@ -125,7 +126,7 @@ def select_char(userid, rating, limit, otherid, backid=None, nextid=None):
 
 def select_journal(userid, rating, limit, otherid, backid=None, nextid=None):
     statement = ["""
-        SELECT jo.journalid, jo.title, jo.rating, fa.unixtime, jo.userid, pr.username, pr.config
+        SELECT jo.journalid, jo.title, jo.rating, fa.unixtime, jo.userid, pr.username, jo.content
         FROM favorite fa
             INNER JOIN journal jo ON fa.targetid = jo.journalid
             INNER JOIN profile pr ON jo.userid = pr.userid
@@ -166,6 +167,7 @@ def select_journal(userid, rating, limit, otherid, backid=None, nextid=None):
         "unixtime": i[3],
         "userid": i[4],
         "username": i[5],
+        "content": i.content,
     } for i in d.execute("".join(statement))]
     media.populate_with_user_media(query)
 
@@ -174,11 +176,11 @@ def select_journal(userid, rating, limit, otherid, backid=None, nextid=None):
 
 def insert(userid, submitid=None, charid=None, journalid=None):
     if submitid:
-        content_table, id_field, target = "submission", "submitid", submitid
+        type_code, content_table, id_field, target = "s", "submission", "submitid", submitid
     elif charid:
-        content_table, id_field, target = "character", "charid", charid
+        type_code, content_table, id_field, target = "f", "character", "charid", charid
     else:
-        content_table, id_field, target = "journal", "journalid", journalid
+        type_code, content_table, id_field, target = "j", "journal", "journalid", journalid
 
     query = d.engine.execute(
         "SELECT userid, friends_only FROM %s WHERE %s = %i" % (content_table, id_field, target),
@@ -195,16 +197,19 @@ def insert(userid, submitid=None, charid=None, journalid=None):
     elif ignoreuser.check(query[0], userid):
         raise WeasylError("contentOwnerIgnoredYou")
 
-    notified = []
+    # lazy: favorite may already exist
+    notified = None
 
     def insert_transaction(db):
+        nonlocal notified
+
         insert_result = db.execute(
             'INSERT INTO favorite (userid, targetid, type, unixtime) '
             'VALUES (%(user)s, %(target)s, %(type)s, %(now)s) '
             'ON CONFLICT DO NOTHING',
             user=userid,
-            target=d.get_targetid(submitid, charid, journalid),
-            type='s' if submitid else 'f' if charid else 'j',
+            target=target,
+            type=type_code,
             now=d.get_time())
 
         if insert_result.rowcount == 0:
@@ -217,18 +222,8 @@ def insert(userid, submitid=None, charid=None, journalid=None):
                 target=submitid,
             )
 
-        if not notified:
-            # create a list of users to notify
-            notified_ = collection.find_owners(submitid)
-
-            # conditions under which "other" should be notified
-            def can_notify(other):
-                other_jsonb = d.get_profile_settings(other)
-                allow_notify = other_jsonb.allow_collection_notifs
-                return allow_notify and not ignoreuser.check(other, userid)
-            notified.extend(u for u in notified_ if can_notify(u))
-            # always notify for own content
-            notified.append(query[0])
+        if notified is None:
+            notified = list(find_notify(userid=userid, ownerid=query[0], submitid=submitid))
 
         for other in notified:
             welcome.favorite_insert(db, userid, submitid=submitid, charid=charid, journalid=journalid, otherid=other)

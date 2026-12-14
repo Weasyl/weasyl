@@ -1,5 +1,3 @@
-from urllib.parse import urljoin
-
 from pyramid.httpexceptions import HTTPConflict
 from pyramid.httpexceptions import HTTPNoContent
 from pyramid.httpexceptions import HTTPSeeOther
@@ -16,6 +14,7 @@ from weasyl.config import config_read_bool
 from weasyl.controllers.decorators import login_required, supports_json, token_checked
 from weasyl.error import WeasylError
 from weasyl.forms import expect_id
+from weasyl.forms import expect_tag
 from weasyl.forms import only
 from weasyl.login import get_user_agent_id
 
@@ -34,26 +33,24 @@ def submit_visual_get_(request):
     if not define.is_vouched_for(request.userid):
         raise WeasylError("vouchRequired")
 
-    form = request.web_input(title='', tags=[], description='', imageURL='', baseURL='')
-    if form.baseURL:
-        form.imageURL = urljoin(form.baseURL, form.imageURL)
-
     return Response(define.webpage(request.userid, "submit/visual.html", [
         # Folders
         folder.select_flat(request.userid),
         # Subtypes
         [i for i in macro.MACRO_SUBCAT_LIST if 1000 <= i[0] < 2000],
         profile.get_user_ratings(request.userid),
-        form,
     ], title="Visual Artwork"))
 
 
 @login_required
 @token_checked
 def submit_visual_post_(request):
+    if "imageURL" in request.POST:
+        raise WeasylError("crosspostInvalid")
+
     form = request.web_input(submitfile="", thumbfile="", title="", folderid="",
                              subtype="", rating="", content="",
-                             tags="", imageURL="")
+                             tags="")
 
     tags = searchtag.parse_tags(form.tags)
 
@@ -78,7 +75,7 @@ def submit_visual_post_(request):
 
     submitid = submission.create_visual(
         request.userid, s, friends_only='friends' in request.POST, tags=tags,
-        imageURL=form.imageURL, thumbfile=form.thumbfile, submitfile=form.submitfile,
+        thumbfile=form.thumbfile, submitfile=form.submitfile,
         critique='critique' in request.POST, create_notifications=('nonotification' not in form))
 
     if 'customthumb' in form:
@@ -233,8 +230,13 @@ def submit_character_post_(request):
     c.content = form.content
     c.rating = rating
 
-    charid = character.create(request.userid, c, 'friends' in request.POST, tags,
-                              form.thumbfile, form.submitfile)
+    charid = character.create(
+        request.userid, c,
+        friends_only='friends' in request.POST,
+        tags=tags,
+        thumbfile=form.thumbfile,
+        submitfile=form.submitfile,
+    )
     raise HTTPSeeOther(location="/manage/thumbnail?charid=%i" % (charid,))
 
 
@@ -287,7 +289,7 @@ def submit_shout_(request):
     if not define.is_vouched_for(request.userid):
         raise WeasylError("vouchRequired")
 
-    commentid = shout.insert(
+    commentid, created_at = shout.insert(
         request.userid,
         target_user=define.get_int(form.userid or form.staffnotes),
         parentid=define.get_int(form.parentid),
@@ -299,6 +301,8 @@ def submit_shout_(request):
         return {
             "id": commentid,
             "html": markdown(form.content),
+            "createdAt": created_at.isoformat(),
+            "userid": request.userid,
         }
 
     if form.staffnotes:
@@ -317,17 +321,22 @@ def submit_comment_(request):
     form = request.web_input(submitid="", charid="", journalid="", updateid="", parentid="", content="", format="")
     updateid = define.get_int(form.updateid)
 
-    commentid = comment.insert(request.userid, charid=define.get_int(form.charid),
-                               parentid=define.get_int(form.parentid),
-                               submitid=define.get_int(form.submitid),
-                               journalid=define.get_int(form.journalid),
-                               updateid=updateid,
-                               content=form.content)
+    commentid, created_at = comment.insert(
+        request.userid,
+        charid=define.get_int(form.charid),
+        parentid=define.get_int(form.parentid),
+        submitid=define.get_int(form.submitid),
+        journalid=define.get_int(form.journalid),
+        updateid=updateid,
+        content=form.content,
+    )
 
     if form.format == "json":
         return {
             "id": commentid,
             "html": markdown(form.content),
+            "createdAt": created_at.isoformat(),
+            "userid": request.userid,
         }
 
     if define.get_int(form.submitid):
@@ -409,7 +418,7 @@ def submit_tags_(request):
 def tag_status_put(request):
     feature = request.matchdict["feature"]
     targetid = expect_id(request.matchdict["targetid"])
-    tag_name = request.matchdict["tag"]
+    tag_name = expect_tag(request.matchdict["tag"])
 
     target = searchtag.get_target(feature, targetid)
 
@@ -440,7 +449,7 @@ def tag_status_put(request):
 def tag_status_delete(request):
     feature = request.matchdict["feature"]
     targetid = expect_id(request.matchdict["targetid"])
-    tag_name = request.matchdict["tag"]
+    tag_name = expect_tag(request.matchdict["tag"])
 
     target = searchtag.get_target(feature, targetid)
 
@@ -462,11 +471,8 @@ def tag_status_delete(request):
 def tag_feedback_put(request):
     feature = request.matchdict["feature"]
     targetid = expect_id(request.matchdict["targetid"])
-    tag_name = request.matchdict["tag"]
+    tag_name = expect_tag(request.matchdict["tag"])
     reasons = request.POST.getall("reason")
-
-    if not tag_name or define.get_search_tag(tag_name) != tag_name:
-        raise WeasylError("Unexpected")
 
     target = searchtag.get_target(feature, targetid)
 
@@ -505,9 +511,6 @@ def reupload_submission_post_(request):
     form = request.web_input(targetid="", submitfile="")
     form.targetid = define.get_int(form.targetid)
 
-    if request.userid != define.get_ownerid(submitid=form.targetid):
-        raise WeasylError('InsufficientPermissions')
-
     submission.reupload(request.userid, form.targetid, form.submitfile)
     raise HTTPSeeOther(location="/submission/%i" % (form.targetid,))
 
@@ -533,11 +536,8 @@ def reupload_character_post_(request):
     form = request.web_input(targetid="", submitfile="")
     form.targetid = define.get_int(form.targetid)
 
-    if request.userid != define.get_ownerid(charid=form.targetid):
-        raise WeasylError('InsufficientPermissions')
-
     character.reupload(request.userid, form.targetid, form.submitfile)
-    raise HTTPSeeOther(location="/character/%i" % (form.targetid,))
+    raise HTTPSeeOther(location="/manage/thumbnail?charid=%i" % (form.targetid,))
 
 
 @login_required
@@ -567,7 +567,13 @@ def edit_submission_get_(request):
     form = request.web_input(submitid="", anyway="")
     form.submitid = define.get_int(form.submitid)
 
-    detail = submission.select_view(request.userid, form.submitid, ratings.EXPLICIT.code, False, anyway=form.anyway)
+    detail = submission.select_view(
+        request.userid,
+        form.submitid,
+        rating=ratings.EXPLICIT.code,
+        ignore=False,
+        anyway=form.anyway == "true",
+    )
 
     if request.userid != detail['userid'] and request.userid not in staff.MODS:
         raise WeasylError('InsufficientPermissions')
@@ -618,7 +624,13 @@ def edit_character_get_(request):
     form = request.web_input(charid="", anyway="")
     form.charid = define.get_int(form.charid)
 
-    detail = character.select_view(request.userid, form.charid, ratings.EXPLICIT.code, False, anyway=form.anyway)
+    detail = character.select_view(
+        request.userid,
+        form.charid,
+        rating=ratings.EXPLICIT.code,
+        ignore=False,
+        anyway=form.anyway == "true",
+    )
 
     if request.userid != detail['userid'] and request.userid not in staff.MODS:
         raise WeasylError('InsufficientPermissions')
@@ -664,7 +676,13 @@ def edit_journal_get_(request):
     form = request.web_input(journalid="", anyway="")
     form.journalid = define.get_int(form.journalid)
 
-    detail = journal.select_view(request.userid, ratings.EXPLICIT.code, form.journalid, False, anyway=form.anyway)
+    detail = journal.select_view(
+        request.userid,
+        form.journalid,
+        rating=ratings.EXPLICIT.code,
+        ignore=False,
+        anyway=form.anyway == "true",
+    )
 
     if request.userid != detail['userid'] and request.userid not in staff.MODS:
         raise WeasylError('InsufficientPermissions')
@@ -758,3 +776,19 @@ def remove_comment_(request):
         raise HTTPSeeOther(location="/character/%i" % (targetid,))
     elif form.feature == "journal":
         raise HTTPSeeOther(location="/journal/%i" % (targetid,))
+
+
+@token_checked
+def views_post(request):
+    feature = request.matchdict["content_type"]
+    targetid = expect_id(request.matchdict["content_id"])
+
+    page_views = define.common_view_content(request.userid, targetid, feature)
+
+    if feature == "users" and not define.shows_statistics(viewer=request.userid, target=targetid):
+        page_views = None
+
+    return HTTPNoContent() if page_views is None else Response(
+        str(page_views),
+        content_type="text/plain;charset=us-ascii",
+    )

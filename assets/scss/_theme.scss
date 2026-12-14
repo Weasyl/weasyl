@@ -4,3 +4,14 @@ $link-color: #336979;
 $font-size-base: 14px;
 $font-size-large: 16px;
 $font-size-larger: 18px;
+
+@mixin serif {
+    font-family: Georgia, serif;
+    font-weight: 400;
+}
+
+@mixin h3-large {
+    font-size: 1.5rem;
+    padding-top: 1.75rem;
+    padding-bottom: 1.25rem;
+}

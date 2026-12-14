@@ -19,11 +19,15 @@ networks:
   external-web-outgoing:
   external-nginx:
   external-prometheus:
+  web-badgr:
+    internal: true
   web-memcached:
     internal: true
   web-postgres:
     internal: true
   web-web-outgoing:
+    internal: true
+  test-badgr:
     internal: true
   test-postgres:
     internal: true
@@ -37,11 +41,11 @@ services:
       - assets:/weasyl/build:ro
       - storage:/weasyl/static:ro
       - test-coverage:/weasyl/coverage:ro
-      - type: tmpfs
-        target: /var/cache/nginx
-      - type: tmpfs
-        target: /run
       - uds-nginx-web:/run/uds-nginx-web
+    tmpfs:
+      # owner nginx:root
+      - '/run/nginx:mode=700,uid=1000'
+      - '/var/lib/nginx/tmp:mode=700,uid=1000'
     networks:
       - external-nginx
     ports:
@@ -74,16 +78,17 @@ services:
       - type: tmpfs
         target: /tmp
     tmpfs:
-      - '/weasyl/storage/prometheus:mode=700,uid=100'
-      - '/weasyl/storage/temp:mode=700,uid=100'
-      - '/magick-tmp:mode=700,uid=100'
+      - '/weasyl/storage/prometheus:mode=700,uid=1000'
+      - '/magick-tmp:mode=700,uid=1000'
     networks:
       - prometheus-web
+      - web-badgr
       - web-memcached
       - web-postgres
       - web-web-outgoing
     read_only: false
     depends_on:
+      - badgr
       - postgres
       - memcached
       - web-outgoing
@@ -120,7 +125,7 @@ services:
       # currency conversion in `weasyl.commishinfo`
       - -a
       - www.ecb.europa.eu
-      # oEmbed in `weasyl.embed`
+      # oEmbed in `weasyl.embed` and their `thumbnail_url`s
       - -a
       - www.youtube.com
       - -a
@@ -128,18 +133,34 @@ services:
       - -a
       - vimeo.com
       - -a
+      - i.vimeocdn.com
+      - -a
       - soundcloud.com
       - -a
+      - i1.sndcdn.com
+      - -a
       - sketchfab.com
-      # TODO: Bandcamp embeds, which are not oEmbed-based and require arbitrary subdomains
-      # crossposting in `weasyl.submission` not included by default
+      - -a
+      - media.sketchfab.com
+      - -a
+      - bandcamp.com
     networks:
       - external-web-outgoing
       - web-web-outgoing
     read_only: true
 
+  badgr:
+    build:
+      context: .
+      target: badgr
+    init: false
+    networks:
+      - test-badgr
+      - web-badgr
+    read_only: true
+
   memcached:
-    image: docker.io/library/memcached:1.6-alpine3.20
+    image: docker.io/library/memcached:1.6-alpine3.24
     command: --memory-limit=64
     networks:
       - web-memcached
@@ -152,16 +173,41 @@ services:
       POSTGRES_USER: weasyl
       POSTGRES_DB: weasyl
     volumes:
-      - database:/var/lib/postgresql/data
+      - database:/var/lib/postgresql
       - type: tmpfs
         target: /run/postgresql
       - type: tmpfs
         target: /tmp
     networks:
       - web-postgres
-      # TODO: separate postgres service for tests
+    read_only: true
+
+  postgres-test:
+    build:
+      context: containers/postgres
+      target: test
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: weasyl
+      POSTGRES_DB: weasyl_test
+      POSTGRES_INITDB_ARGS: --no-sync
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql
+      - type: tmpfs
+        target: /run/postgresql
+      - type: tmpfs
+        target: /tmp
+    networks:
       - test-postgres
     read_only: true
+    command:
+      - -cbgwriter_lru_maxpages=0
+      - -cwal_level=minimal
+      - -cfsync=off
+      - -csynchronous_commit=off
+      - -cfull_page_writes=off
+      - -cmax_wal_senders=0
 
   mail-logger:
     build: containers/postfix-stone
@@ -183,17 +229,6 @@ services:
   prometheus:
     profiles: [ prometheus ]
     build: containers/prometheus
-    entrypoint: []
-    command:
-      - /bin/sh
-      - -c
-      # Prometheus doesn’t support scraping Unix sockets:
-      # https://github.com/prometheus/prometheus/issues/12024
-      - |
-        nc -lk -p 8080 ::1 -e nc local:/run/uds-nginx-web/web.sock &
-        exec /bin/prometheus \
-          --config.file=/etc/prometheus/prometheus.yml \
-          --storage.tsdb.path=/prometheus
     volumes:
       - prometheus:/prometheus
       - uds-nginx-web:/run/uds-nginx-web
@@ -206,7 +241,7 @@ services:
 
   configure:
     profiles: [ configure ]
-    image: docker.io/library/alpine:3.20
+    image: docker.io/library/alpine:3.24
     entrypoint:
       - sh
       - -c
@@ -222,6 +257,7 @@ services:
     build:
       context: .
       target: asset-builder
+    init: true
     command:
       - sh
       - -ec
@@ -245,6 +281,7 @@ services:
     build:
       context: .
       target: asset-builder
+    init: true
     command:
       - sh
       - -ec
@@ -290,7 +327,7 @@ services:
           printf 'checking if postgres is up in %i seconds...\n' $$i
           sleep $$i
         done
-        exec .venv/bin/alembic upgrade head
+        exec .venv/bin/alembic upgrade heads
     environment:
       # needed for revision f30dc3b5856a
       WEASYL_STORAGE_ROOT: '/fakepath'
@@ -333,7 +370,7 @@ services:
       args:
         version: '${WEASYL_VERSION:-}'
     environment:
-      WEASYL_TEST_SQLALCHEMY_URL: 'postgresql+psycopg2://weasyl@postgres/weasyl_test'
+      WEASYL_TEST_SQLALCHEMY_URL: 'postgresql+psycopg2://weasyl@postgres-test/weasyl_test'
     volumes:
       - config:/run/config:ro
       - test-cache:/weasyl/.pytest_cache
@@ -345,10 +382,12 @@ services:
       - type: tmpfs
         target: /magick-tmp
     networks:
+      - test-badgr
       - test-postgres
     read_only: true
     depends_on:
-      - postgres
+      - badgr
+      - postgres-test
     tty: true
 
   flake8:
@@ -356,5 +395,8 @@ services:
     build:
       context: .
       target: flake8
+    init: true
+    command:
+      - sleep
+      - infinity
     network_mode: none
-    tty: true

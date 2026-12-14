@@ -1,5 +1,5 @@
 $def with (rating, override_type, submitid)
-<main class="content content-vpad content-14">
+<main class="content content-vpad">
   <form class="form skinny form-flow" id="rating-override" action="javascript:;" data-submitid="${submitid}">
     <p>This post is rated <strong>${rating.name_with_age}</strong>$:{" and can’t be displayed to you" if override_type == override_type.DISALLOWED else ""}.</p>
 

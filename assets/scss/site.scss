@@ -89,11 +89,6 @@ $color-b: #8cad47;
     @extend %content-like;
 }
 
-// Temporary opt-in to newer baseline font size.
-.content-14 {
-    font-size: 14px;
-}
-
 .color-a,
 .username,
 .content .username,
@@ -577,7 +572,6 @@ $constrained-width: 50em;
     padding: 0.5em;
     tab-size: 4;
     word-break: break-all;
-    font-size: theme.$font-size-base;
 }
 
 .formatted-content pre:only-child {
@@ -1016,7 +1010,6 @@ $thumbnail-grid-max-height: 250px;  // `ROW_BASIS` in thumbnail-grid.js
     padding-bottom: 45px;
     position: relative;
     text-decoration: none;
-    font-size: theme.$font-size-base;
     color: #ccc;
 
     &.thumb-no-byline {
@@ -1273,7 +1266,6 @@ $thumbnail-grid-max-height: 250px;  // `ROW_BASIS` in thumbnail-grid.js
 .comment .actions {
     float: right;
     padding-left: 2em;
-    font-size: theme.$font-size-base;
 }
 
 .comment .comment-content .formatted-content {
@@ -3822,7 +3814,6 @@ body input[type="checkbox"] {
     padding: 0.5em;
     tab-size: 4;
     word-break: break-all;
-    font-size: theme.$font-size-base;
 }
 
 .comment-content .formatted-content h1,

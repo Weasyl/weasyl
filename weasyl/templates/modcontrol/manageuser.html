@@ -43,7 +43,7 @@ $:{TITLE("User Management", "Moderator Control Panel", "/modcontrol")}
   <div class="clear" style="margin-top:20px;">
     <form action="/modcontrol/editcatchphrase" method="post">
       <input type="hidden" name="userid" value="${query['userid']}" />
-      <input type="text" name="content" style="width:500px;" value="$:{query['catchphrase']}" /><br />
+      <input type="text" name="content" style="width:500px;" value="${query['catchphrase']}" /><br />
       <button class="button negative">Edit Catchphrase</button><br />
     </form>
   </div>
